@@ -1,3 +1,5 @@
+import Constants from "expo-constants"
+
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 type QueryValue = string | number | boolean | null | undefined
@@ -11,12 +13,63 @@ interface RequestOptions {
 let sessionToken: string | null = null
 let unauthorizedHandler: (() => void | Promise<void>) | null = null
 
+type LegacyManifest = {
+  debuggerHost?: string
+  packagerOpts?: {
+    hostUri?: string
+  }
+}
+
+const getDevServerHost = () => {
+  const legacyManifest = Constants.manifest as LegacyManifest | null
+  const hostCandidates = [
+    Constants.expoConfig?.hostUri,
+    legacyManifest?.debuggerHost,
+    legacyManifest?.packagerOpts?.hostUri,
+  ]
+
+  for (const candidate of hostCandidates) {
+    if (candidate) {
+      return candidate
+    }
+  }
+
+  return null
+}
+
+const rewriteLocalhostForDevice = (value: string) => {
+  if (!__DEV__) {
+    return value
+  }
+
+  const match = value.match(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(.*)$/i)
+  if (!match) {
+    return value
+  }
+
+  const devHost = getDevServerHost()
+  if (!devHost) {
+    return value
+  }
+
+  const hostUrl = new URL(`http://${devHost}`)
+  const providedUrl = new URL(value)
+  providedUrl.hostname = hostUrl.hostname
+
+  if (!providedUrl.port && hostUrl.port) {
+    providedUrl.port = hostUrl.port
+  }
+
+  return providedUrl.toString().replace(/\/+$/, "")
+}
+
 const getBaseUrl = () => {
   const value = process.env.EXPO_PUBLIC_API_URL
   if (!value) {
     throw new Error("Defina EXPO_PUBLIC_API_URL para usar o app mobile")
   }
-  return value.replace(/\/$/, "")
+  const trimmed = value.trim().replace(/\/+$/, "")
+  return rewriteLocalhostForDevice(trimmed).replace(/\/+$/, "")
 }
 
 const buildQuery = (query?: Record<string, QueryValue>) => {
@@ -46,9 +99,23 @@ const getHeaders = (body?: unknown) => {
   return headers
 }
 
+const parseResponsePayload = (text: string) => {
+  if (!text) {
+    return null
+  }
+
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
 const getErrorMessage = (status: number, payload: any) => {
   const serverMessage =
-    typeof payload?.error === "string"
+    typeof payload === "string"
+      ? payload
+      : typeof payload?.error === "string"
       ? payload.error
       : typeof payload?.message === "string"
         ? payload.message
@@ -86,7 +153,9 @@ export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const url = `${getBaseUrl()}${path}${buildQuery(options.query)}`
+  const baseUrl = getBaseUrl()
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`
+  const url = `${baseUrl}${normalizedPath}${buildQuery(options.query)}`
 
   let response: Response
   try {
@@ -100,12 +169,31 @@ export async function apiRequest<T>(
             ? options.body
             : JSON.stringify(options.body),
     })
-  } catch {
-    throw new Error("Servidor não respondeu. Verifique sua conexão.")
+  } catch (error) {
+    if (__DEV__) {
+      console.warn("[apiRequest] Network error", {
+        url,
+        configuredBaseUrl: process.env.EXPO_PUBLIC_API_URL ?? null,
+        error,
+      })
+    }
+
+    const configuredBaseUrl = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ?? ""
+    const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(
+      configuredBaseUrl,
+    )
+
+    if (isLocalhostUrl && baseUrl === configuredBaseUrl) {
+      throw new Error(
+        "Servidor não respondeu. No mobile, troque EXPO_PUBLIC_API_URL de localhost para o IP da sua máquina.",
+      )
+    }
+
+    throw new Error("Servidor não respondeu. Verifique sua conexão e a URL da API.")
   }
 
   const text = await response.text()
-  const payload = text ? JSON.parse(text) : null
+  const payload = parseResponsePayload(text)
 
   if (!response.ok) {
     if (response.status === 401 && unauthorizedHandler) {

@@ -81,7 +81,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   eyebrow: {
-    color: colors.primary,
+    color: colors.textSoft,
     textTransform: "uppercase",
     letterSpacing: 1.6,
     fontWeight: "800",

@@ -34,7 +34,7 @@ export function AppButton({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={variant === "ghost" ? colors.text : "#050505"} />
+        <ActivityIndicator color={spinnerColors[variant]} />
       ) : (
         <Text style={[styles.text, textStyles[variant]]}>{title}</Text>
       )}
@@ -71,9 +71,11 @@ const styles = StyleSheet.create({
 const variantStyles = StyleSheet.create({
   primary: {
     backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryMuted,
   },
   secondary: {
-    backgroundColor: colors.surfaceStrong,
+    backgroundColor: colors.secondary,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -89,7 +91,7 @@ const variantStyles = StyleSheet.create({
 
 const textStyles = StyleSheet.create({
   primary: {
-    color: "#050505",
+    color: colors.background,
   },
   secondary: {
     color: colors.text,
@@ -101,3 +103,10 @@ const textStyles = StyleSheet.create({
     color: colors.text,
   },
 })
+
+const spinnerColors: Record<Variant, string> = {
+  primary: colors.background,
+  secondary: colors.text,
+  ghost: colors.text,
+  danger: colors.text,
+}

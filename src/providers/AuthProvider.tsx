@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -15,8 +16,10 @@ interface AuthContextValue {
   user: User | null
   token: string | null
   isLoading: boolean
+  bootError: string | null
   login: (data: LoginDTO) => Promise<void>
   logout: () => Promise<void>
+  retryBoot: () => void
 }
 
 const TOKEN_KEY = "gforce.mobile.token"
@@ -38,21 +41,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [token, setToken] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [bootError, setBootError] = useState<string | null>(null)
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     setSessionToken(null)
     setToken(null)
     setUser(null)
+    setBootError(null)
     await clearPersistedSession()
-  }
+  }, [])
 
-  const login = async (data: LoginDTO) => {
+  const login = useCallback(async (data: LoginDTO) => {
     const response = await authApi.login(data)
     setSessionToken(response.token)
     setToken(response.token)
     setUser(response.user)
     await persistSession(response.token, response.user)
-  }
+  }, [])
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -62,32 +67,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       setUnauthorizedHandler(null)
     }
-  }, [])
+  }, [logout])
+
+  const runRestore = useCallback(async () => {
+    setIsLoading(true)
+    setBootError(null)
+
+    try {
+      const storedToken = await SecureStore.getItemAsync(TOKEN_KEY)
+      const storedUser = await SecureStore.getItemAsync(USER_KEY)
+
+      if (!storedToken || !storedUser) {
+        return
+      }
+
+      setSessionToken(storedToken)
+      const me = await authApi.me()
+      setToken(storedToken)
+      setUser(me)
+      await persistSession(storedToken, me)
+    } catch (error) {
+      await logout()
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Erro ao carregar o aplicativo. Tente novamente."
+      setBootError(message)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [logout])
 
   useEffect(() => {
-    async function restore() {
-      try {
-        const storedToken = await SecureStore.getItemAsync(TOKEN_KEY)
-        const storedUser = await SecureStore.getItemAsync(USER_KEY)
+    void runRestore()
+  }, [runRestore])
 
-        if (!storedToken || !storedUser) {
-          return
-        }
-
-        setSessionToken(storedToken)
-        const me = await authApi.me()
-        setToken(storedToken)
-        setUser(me)
-        await persistSession(storedToken, me)
-      } catch {
-        await logout()
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    void restore()
-  }, [])
+  const retryBoot = useCallback(() => {
+    void runRestore()
+  }, [runRestore])
 
   useEffect(() => {
     if (!isLoading && !token) {
@@ -100,10 +117,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       token,
       isLoading,
+      bootError,
       login,
       logout,
+      retryBoot,
     }),
-    [user, token, isLoading],
+    [user, token, isLoading, bootError, login, logout, retryBoot],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

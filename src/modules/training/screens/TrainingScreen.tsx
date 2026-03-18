@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
   },
   openBadge: {
     marginTop: 8,
-    color: colors.primary,
+    color: colors.textSoft,
     fontWeight: "700",
   },
   chipWrap: {

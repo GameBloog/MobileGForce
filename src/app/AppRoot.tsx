@@ -33,7 +33,7 @@ const tabs: {
 ]
 
 function MobileApp() {
-  const { user, isLoading, logout } = useAuth()
+  const { user, isLoading, logout, bootError, retryBoot } = useAuth()
   const [activeTab, setActiveTab] = useState<AppTab>("dashboard")
 
   const content = useMemo(() => {
@@ -54,6 +54,20 @@ function MobileApp() {
         return <DashboardScreen {...props} />
     }
   }, [activeTab])
+
+  if (bootError) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="light" />
+        <StatusView
+          title="Não foi possível carregar"
+          description={`${bootError} Verifique se o servidor está acessível e confirme o valor de EXPO_PUBLIC_API_URL.`}
+          actionLabel="Tentar novamente"
+          onAction={retryBoot}
+        />
+      </SafeAreaView>
+    )
+  }
 
   if (isLoading) {
     return (
@@ -157,6 +171,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
@@ -167,7 +182,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   subtitle: {
-    color: colors.primary,
+    color: colors.textMuted,
     fontSize: 12,
     fontWeight: "700",
     marginTop: 2,
@@ -224,9 +239,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   tabShortLabelActive: {
-    color: "#050505",
+    color: colors.background,
   },
   tabLabelActive: {
-    color: "#050505",
+    color: colors.background,
   },
 })
