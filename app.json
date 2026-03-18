@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "G-Force Coach",
+    "slug": "gforce-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "plugins": [
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permita o acesso as fotos para enviar suas imagens de shape.",
+          "cameraPermission": "Permita o acesso a camera para registrar suas fotos de shape.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.gforce.mobile"
+    },
+    "ios": {
+      "bundleIdentifier": "com.gforce.mobile",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    }
+  }
+}

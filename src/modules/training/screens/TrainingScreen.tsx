@@ -1,0 +1,493 @@
+import { useEffect, useMemo, useState } from "react"
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native"
+import { alunoApi } from "../../aluno/api"
+import { trainingApi } from "../api"
+import { AppButton } from "../../../shared/components/AppButton"
+import { AppCard } from "../../../shared/components/AppCard"
+import { AppInput } from "../../../shared/components/AppInput"
+import { StatusView } from "../../../shared/components/StatusView"
+import type {
+  PlanoTreino,
+  ProgressSerieTreino,
+  TimelineEventoTreino,
+  TreinoCheckin,
+} from "../../../shared/contracts/types"
+import type { AppTab } from "../../../app/types"
+import { colors } from "../../../shared/theme/tokens"
+import {
+  formatDate,
+  formatDateTime,
+  formatDayOfWeek,
+  isNotFoundError,
+  parseOptionalNumber,
+} from "../../../shared/utils/format"
+
+interface TrainingScreenProps {
+  onNavigate: (tab: AppTab) => void
+}
+
+interface ExerciseDraft {
+  concluido: boolean
+  cargaReal: string
+  repeticoesReal: string
+  comentarioAluno: string
+}
+
+function buildDrafts(checkin: TreinoCheckin) {
+  return checkin.exercicios.reduce<Record<string, ExerciseDraft>>((acc, exercise) => {
+    acc[exercise.treinoDiaExercicioId] = {
+      concluido: exercise.concluido,
+      cargaReal:
+        exercise.cargaReal === null || exercise.cargaReal === undefined
+          ? ""
+          : String(exercise.cargaReal),
+      repeticoesReal: exercise.repeticoesReal || "",
+      comentarioAluno: exercise.comentarioAluno || "",
+    }
+    return acc
+  }, {})
+}
+
+export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
+  const [plano, setPlano] = useState<PlanoTreino | null>(null)
+  const [checkins, setCheckins] = useState<TreinoCheckin[]>([])
+  const [timeline, setTimeline] = useState<TimelineEventoTreino[]>([])
+  const [progress, setProgress] = useState<ProgressSerieTreino[]>([])
+  const [selectedDayId, setSelectedDayId] = useState("")
+  const [currentCheckin, setCurrentCheckin] = useState<TreinoCheckin | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, ExerciseDraft>>({})
+  const [dayComment, setDayComment] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [submittingId, setSubmittingId] = useState("")
+  const [error, setError] = useState("")
+
+  const load = async (mode: "initial" | "refresh" = "initial") => {
+    if (mode === "initial") {
+      setLoading(true)
+    } else {
+      setRefreshing(true)
+    }
+
+    try {
+      const aluno = await alunoApi.getMe()
+      const [planoAtivo, latestCheckins, latestTimeline, latestProgress] = await Promise.all([
+        trainingApi.getPlanoAtivo(aluno.id).catch((requestError) =>
+          isNotFoundError(requestError) ? null : Promise.reject(requestError),
+        ),
+        trainingApi.listCheckins(aluno.id, 20),
+        trainingApi.listTimeline(aluno.id, 20),
+        trainingApi.listProgress(aluno.id),
+      ])
+
+      const openCheckin =
+        latestCheckins.find((item) => item.status === "INICIADO") || null
+
+      setPlano(planoAtivo)
+      setCheckins(latestCheckins)
+      setTimeline(latestTimeline)
+      setProgress(latestProgress)
+      setCurrentCheckin(openCheckin)
+      setError("")
+
+      if (openCheckin) {
+        setSelectedDayId(openCheckin.treinoDiaId)
+        setDrafts(buildDrafts(openCheckin))
+        setDayComment(openCheckin.comentarioAluno || "")
+      } else if (planoAtivo?.dias?.length) {
+        setSelectedDayId((current) => current || planoAtivo.dias[0].id)
+        setDrafts({})
+        setDayComment("")
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Erro ao carregar treino")
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [])
+
+  const selectedDay = useMemo(() => {
+    if (currentCheckin) {
+      return currentCheckin.treinoDia
+    }
+    return plano?.dias.find((dia) => dia.id === selectedDayId) || null
+  }, [currentCheckin, plano, selectedDayId])
+
+  const handleStart = async () => {
+    if (!selectedDayId) {
+      Alert.alert("Selecione um dia", "Escolha um dia de treino antes de iniciar.")
+      return
+    }
+
+    setSubmittingId("start")
+    try {
+      await trainingApi.startCheckin(selectedDayId)
+      await load()
+    } catch (startError) {
+      Alert.alert(
+        "Erro ao iniciar treino",
+        startError instanceof Error ? startError.message : "Erro inesperado",
+      )
+    } finally {
+      setSubmittingId("")
+    }
+  }
+
+  const handleSaveExercise = async (treinoDiaExercicioId: string) => {
+    if (!currentCheckin) return
+    const draft = drafts[treinoDiaExercicioId]
+    if (!draft) return
+
+    setSubmittingId(treinoDiaExercicioId)
+    try {
+      await trainingApi.updateExercicio(currentCheckin.id, treinoDiaExercicioId, {
+        concluido: draft.concluido,
+        cargaReal: parseOptionalNumber(draft.cargaReal),
+        repeticoesReal: draft.repeticoesReal.trim() || undefined,
+        comentarioAluno: draft.comentarioAluno.trim() || undefined,
+      })
+      await load()
+    } catch (saveError) {
+      Alert.alert(
+        "Erro ao atualizar exercício",
+        saveError instanceof Error ? saveError.message : "Erro inesperado",
+      )
+    } finally {
+      setSubmittingId("")
+    }
+  }
+
+  const handleFinalize = async () => {
+    if (!currentCheckin) return
+    setSubmittingId("finalize")
+    try {
+      await trainingApi.finalizeCheckin(
+        currentCheckin.id,
+        dayComment.trim() || undefined,
+      )
+      await load()
+    } catch (finalizeError) {
+      Alert.alert(
+        "Erro ao finalizar treino",
+        finalizeError instanceof Error ? finalizeError.message : "Erro inesperado",
+      )
+    } finally {
+      setSubmittingId("")
+    }
+  }
+
+  if (loading && !plano && !currentCheckin) {
+    return (
+      <StatusView
+        loading
+        title="Carregando seu treino"
+        description="Buscando plano, check-ins e progresso."
+      />
+    )
+  }
+
+  if (error && !plano && !currentCheckin) {
+    return (
+      <StatusView
+        title="Não foi possível carregar o treino"
+        description={error}
+        actionLabel="Tentar novamente"
+        onAction={() => {
+          void load()
+        }}
+      />
+    )
+  }
+
+  if (!plano) {
+    return (
+      <StatusView
+        title="Treino ainda não configurado"
+        description="Seu professor ainda não montou um plano de treino nesta área."
+        actionLabel="Voltar ao dashboard"
+        onAction={() => onNavigate("dashboard")}
+      />
+    )
+  }
+
+  return (
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => {
+            void load("refresh")
+          }}
+          tintColor={colors.primary}
+        />
+      }
+    >
+      <AppCard title={plano.nome} subtitle="Seu treino ativo">
+        <Text style={styles.sectionItem}>
+          Dias disponíveis: {plano.dias.length}
+        </Text>
+        <Text style={styles.sectionItem}>
+          Check-ins recentes: {checkins.length}
+        </Text>
+        {currentCheckin ? (
+          <Text style={styles.openBadge}>
+            Treino em andamento: {currentCheckin.treinoDia.titulo}
+          </Text>
+        ) : null}
+      </AppCard>
+
+      <AppCard title="Escolha do dia">
+        <View style={styles.chipWrap}>
+          {plano.dias.map((dia) => (
+            <AppButton
+              key={dia.id}
+              title={`${dia.titulo} • ${formatDayOfWeek(dia.diaSemana)}`}
+              compact
+              variant={selectedDayId === dia.id ? "primary" : "secondary"}
+              onPress={() => setSelectedDayId(dia.id)}
+            />
+          ))}
+        </View>
+      </AppCard>
+
+      {selectedDay ? (
+        <AppCard
+          title={selectedDay.titulo}
+          subtitle={`Dia da semana: ${formatDayOfWeek(selectedDay.diaSemana)}`}
+        >
+          {!currentCheckin ? (
+            <>
+              {selectedDay.exercicios.map((exercise) => (
+                <View key={exercise.id} style={styles.exercisePreview}>
+                  <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                  <Text style={styles.exerciseMeta}>
+                    {exercise.series || "-"} séries • {exercise.repeticoes || "-"} repetições
+                  </Text>
+                  <Text style={styles.exerciseMeta}>
+                    Carga sugerida: {exercise.cargaSugerida ? `${exercise.cargaSugerida} kg` : "-"}
+                  </Text>
+                </View>
+              ))}
+              <AppButton
+                title="Iniciar treino"
+                onPress={handleStart}
+                loading={submittingId === "start"}
+              />
+            </>
+          ) : (
+            <>
+              {currentCheckin.exercicios.map((exercise) => {
+                const draft = drafts[exercise.treinoDiaExercicioId]
+                if (!draft) return null
+                return (
+                  <View key={exercise.id} style={styles.exerciseEditor}>
+                    <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                    <Text style={styles.exerciseMeta}>
+                      Planejado: {exercise.treinoDiaExercicio.series || "-"} séries •{" "}
+                      {exercise.treinoDiaExercicio.repeticoes || "-"} reps
+                    </Text>
+                    <AppButton
+                      title={draft.concluido ? "Concluído" : "Marcar como concluído"}
+                      compact
+                      variant={draft.concluido ? "primary" : "secondary"}
+                      onPress={() =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [exercise.treinoDiaExercicioId]: {
+                            ...draft,
+                            concluido: !draft.concluido,
+                          },
+                        }))
+                      }
+                    />
+                    <AppInput
+                      label="Carga real (kg)"
+                      keyboardType="numeric"
+                      value={draft.cargaReal}
+                      onChangeText={(value) =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [exercise.treinoDiaExercicioId]: {
+                            ...draft,
+                            cargaReal: value,
+                          },
+                        }))
+                      }
+                    />
+                    <AppInput
+                      label="Repetições realizadas"
+                      value={draft.repeticoesReal}
+                      onChangeText={(value) =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [exercise.treinoDiaExercicioId]: {
+                            ...draft,
+                            repeticoesReal: value,
+                          },
+                        }))
+                      }
+                    />
+                    <AppInput
+                      label="Comentário do aluno"
+                      value={draft.comentarioAluno}
+                      onChangeText={(value) =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [exercise.treinoDiaExercicioId]: {
+                            ...draft,
+                            comentarioAluno: value,
+                          },
+                        }))
+                      }
+                      multiline
+                    />
+                    <AppButton
+                      title="Salvar exercício"
+                      compact
+                      onPress={() => {
+                        void handleSaveExercise(exercise.treinoDiaExercicioId)
+                      }}
+                      loading={submittingId === exercise.treinoDiaExercicioId}
+                    />
+                  </View>
+                )
+              })}
+              <AppInput
+                label="Comentário final do treino"
+                value={dayComment}
+                onChangeText={setDayComment}
+                multiline
+              />
+              <AppButton
+                title="Finalizar treino"
+                onPress={() => {
+                  void handleFinalize()
+                }}
+                loading={submittingId === "finalize"}
+              />
+            </>
+          )}
+        </AppCard>
+      ) : null}
+
+      <AppCard title="Linha do tempo recente">
+        {timeline.length > 0 ? (
+          timeline.slice(0, 6).map((item) => (
+            <View key={item.id} style={styles.timelineItem}>
+              <Text style={styles.timelineTitle}>{item.treinoDiaTitulo}</Text>
+              <Text style={styles.timelineMeta}>{item.descricao}</Text>
+              <Text style={styles.timelineMeta}>{formatDateTime(item.dataHora)}</Text>
+            </View>
+          ))
+        ) : (
+          <Text style={styles.emptyText}>Sem eventos recentes de treino.</Text>
+        )}
+      </AppCard>
+
+      <AppCard title="Seu progresso">
+        {progress.length > 0 ? (
+          progress.slice(0, 4).map((serie) => (
+            <View key={serie.exercicioId} style={styles.progressItem}>
+              <Text style={styles.exerciseTitle}>{serie.exercicioNome}</Text>
+              <Text style={styles.exerciseMeta}>
+                Último registro:{" "}
+                {serie.pontos[0]
+                  ? `${serie.pontos[0].cargaReal ?? "-"} kg em ${formatDate(serie.pontos[0].data)}`
+                  : "-"}
+              </Text>
+            </View>
+          ))
+        ) : (
+          <Text style={styles.emptyText}>O progresso aparecerá após seus check-ins.</Text>
+        )}
+      </AppCard>
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 36,
+  },
+  sectionItem: {
+    color: colors.textSoft,
+    marginBottom: 8,
+  },
+  openBadge: {
+    marginTop: 8,
+    color: colors.primary,
+    fontWeight: "700",
+  },
+  chipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  exercisePreview: {
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 14,
+    marginBottom: 12,
+  },
+  exerciseEditor: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 14,
+    marginTop: 14,
+  },
+  exerciseTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "800",
+    marginBottom: 6,
+  },
+  exerciseMeta: {
+    color: colors.textMuted,
+    marginBottom: 6,
+    lineHeight: 18,
+  },
+  timelineItem: {
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    marginBottom: 10,
+  },
+  timelineTitle: {
+    color: colors.text,
+    fontWeight: "800",
+    marginBottom: 4,
+  },
+  timelineMeta: {
+    color: colors.textMuted,
+    lineHeight: 18,
+  },
+  progressItem: {
+    marginBottom: 12,
+  },
+  emptyText: {
+    color: colors.textMuted,
+  },
+})
