@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   Alert,
   RefreshControl,
@@ -7,14 +7,18 @@ import {
   Text,
   View,
 } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
 import { alunoApi } from "../../aluno/api"
+import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
 import { AppInput } from "../../../shared/components/AppInput"
+import { AppMetricCard } from "../../../shared/components/AppMetricCard"
+import { AppProgressBar } from "../../../shared/components/AppProgressBar"
 import { StatusView } from "../../../shared/components/StatusView"
 import type { Aluno, SexoBiologico, UpdateAlunoDTO } from "../../../shared/contracts/types"
 import type { AppTab } from "../../../app/types"
-import { colors } from "../../../shared/theme/tokens"
+import { colors, spacing } from "../../../shared/theme/tokens"
 import {
   fromCommaSeparated,
   parseOptionalNumber,
@@ -97,6 +101,14 @@ function buildForm(aluno: Aluno): ProfileFormState {
   }
 }
 
+const getFirstName = (name?: string | null) => {
+  if (!name) return "aluno"
+  return name.trim().split(/\s+/)[0] || "aluno"
+}
+
+const formatMetric = (value: string, suffix: string) =>
+  value.trim() ? `${value.trim()} ${suffix}` : "-"
+
 export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
   const [aluno, setAluno] = useState<Aluno | null>(null)
   const [form, setForm] = useState<ProfileFormState>(emptyForm)
@@ -128,6 +140,23 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
   useEffect(() => {
     void load()
   }, [])
+
+  const completion = useMemo(() => {
+    const fields = [
+      form.telefone,
+      form.sexoBiologico,
+      form.alturaCm,
+      form.pesoKg,
+      form.idade,
+      form.objetivosAtuais,
+      form.diasTreinoSemana,
+      form.frequenciaRefeicoes,
+      form.alimentosDiario,
+      form.tomaRemedio,
+    ]
+    const filled = fields.filter((value) => String(value).trim()).length
+    return Math.round((filled / fields.length) * 100)
+  }, [form])
 
   const updateField = (field: keyof ProfileFormState, value: string) => {
     setForm((previous) => ({ ...previous, [field]: value }))
@@ -224,20 +253,52 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
           onRefresh={() => {
             void load("refresh")
           }}
-          tintColor={colors.primary}
+          tintColor={colors.accent}
         />
       }
     >
-      <AppCard title="Seu cadastro" subtitle="Os mesmos dados usados no site">
-        <Text style={styles.readOnly}>
-          Nome: {aluno?.user?.nome || "Não informado"}
-        </Text>
-        <Text style={styles.readOnly}>
-          Email: {aluno?.user?.email || "Não informado"}
-        </Text>
+      <AppCard
+        tone="accent"
+        eyebrow="Perfil"
+        title={getFirstName(aluno?.user?.nome)}
+        subtitle={aluno?.user?.email || "Sem email"}
+      >
+        <View style={styles.badgeRow}>
+          <AppBadge label={aluno?.ativo ? "Aluno ativo" : "Cadastro pendente"} variant={aluno?.ativo ? "success" : "warning"} />
+          <AppBadge label="Mesmo cadastro do site" variant="accent" />
+        </View>
+
+        <AppProgressBar
+          value={completion}
+          label="Completude do perfil"
+          helper={`${completion}% preenchido`}
+        />
+
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Altura"
+            value={formatMetric(form.alturaCm, "cm")}
+            helper="Dados principais"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Peso"
+            value={formatMetric(form.pesoKg, "kg")}
+            helper="Dados principais"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Treino por semana"
+            value={form.diasTreinoSemana || "-"}
+            helper="Dias declarados"
+            style={styles.fullMetric}
+          />
+        </View>
       </AppCard>
 
-      <AppCard title="Dados principais">
+      <AppCard title="Dados principais" subtitle="Informações centrais para o acompanhamento">
         <AppInput
           label="Telefone"
           value={form.telefone}
@@ -245,6 +306,7 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
           placeholder="(11) 99999-9999"
           keyboardType="phone-pad"
         />
+
         <Text style={styles.groupLabel}>Sexo biológico</Text>
         <View style={styles.choiceRow}>
           <AppButton
@@ -252,26 +314,37 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
             compact
             variant={form.sexoBiologico === "MASCULINO" ? "primary" : "secondary"}
             onPress={() => updateField("sexoBiologico", "MASCULINO")}
+            style={styles.choiceButton}
           />
           <AppButton
             title="Feminino"
             compact
             variant={form.sexoBiologico === "FEMININO" ? "primary" : "secondary"}
             onPress={() => updateField("sexoBiologico", "FEMININO")}
+            style={styles.choiceButton}
           />
         </View>
       </AppCard>
 
-      <AppCard title="Medidas">
-        <AppInput label="Altura (cm)" value={form.alturaCm} onChangeText={(value) => updateField("alturaCm", value)} keyboardType="numeric" />
-        <AppInput label="Peso (kg)" value={form.pesoKg} onChangeText={(value) => updateField("pesoKg", value)} keyboardType="numeric" />
-        <AppInput label="Idade" value={form.idade} onChangeText={(value) => updateField("idade", value)} keyboardType="numeric" />
-        <AppInput label="Cintura (cm)" value={form.cinturaCm} onChangeText={(value) => updateField("cinturaCm", value)} keyboardType="numeric" />
-        <AppInput label="Quadril (cm)" value={form.quadrilCm} onChangeText={(value) => updateField("quadrilCm", value)} keyboardType="numeric" />
-        <AppInput label="Pescoço (cm)" value={form.pescocoCm} onChangeText={(value) => updateField("pescocoCm", value)} keyboardType="numeric" />
-      </AppCard>
-
-      <AppCard title="Treino e rotina">
+      <AppCard title="Medidas e rotina" subtitle="Esses dados ajudam a deixar treino e evolução mais úteis">
+        <AppInput
+          label="Altura (cm)"
+          value={form.alturaCm}
+          onChangeText={(value) => updateField("alturaCm", value)}
+          keyboardType="numeric"
+        />
+        <AppInput
+          label="Peso (kg)"
+          value={form.pesoKg}
+          onChangeText={(value) => updateField("pesoKg", value)}
+          keyboardType="numeric"
+        />
+        <AppInput
+          label="Idade"
+          value={form.idade}
+          onChangeText={(value) => updateField("idade", value)}
+          keyboardType="numeric"
+        />
         <AppInput
           label="Dias de treino por semana"
           value={form.diasTreinoSemana}
@@ -292,7 +365,28 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
         />
       </AppCard>
 
-      <AppCard title="Alimentação">
+      <AppCard title="Medidas complementares" subtitle="Use estas medidas para melhorar leitura de evolução">
+        <AppInput
+          label="Cintura (cm)"
+          value={form.cinturaCm}
+          onChangeText={(value) => updateField("cinturaCm", value)}
+          keyboardType="numeric"
+        />
+        <AppInput
+          label="Quadril (cm)"
+          value={form.quadrilCm}
+          onChangeText={(value) => updateField("quadrilCm", value)}
+          keyboardType="numeric"
+        />
+        <AppInput
+          label="Pescoço (cm)"
+          value={form.pescocoCm}
+          onChangeText={(value) => updateField("pescocoCm", value)}
+          keyboardType="numeric"
+        />
+      </AppCard>
+
+      <AppCard title="Alimentação" subtitle="Preferências e rotina alimentar usadas para o plano">
         <AppInput
           label="Alimentos que quer no dia a dia"
           hint="Separe por vírgula"
@@ -329,7 +423,7 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
         />
       </AppCard>
 
-      <AppCard title="Saúde">
+      <AppCard title="Saúde" subtitle="Contexto clínico que pode alterar decisões de treino e dieta">
         <Text style={styles.groupLabel}>Toma remédio?</Text>
         <View style={styles.choiceRow}>
           <AppButton
@@ -337,12 +431,14 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
             compact
             variant={form.tomaRemedio === "SIM" ? "primary" : "secondary"}
             onPress={() => updateField("tomaRemedio", "SIM")}
+            style={styles.choiceButton}
           />
           <AppButton
             title="Não"
             compact
             variant={form.tomaRemedio === "NAO" ? "primary" : "secondary"}
             onPress={() => updateField("tomaRemedio", "NAO")}
+            style={styles.choiceButton}
           />
         </View>
         <AppInput
@@ -353,8 +449,19 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
         />
       </AppCard>
 
-      <AppButton title="Salvar perfil" onPress={handleSave} loading={saving} />
-      <AppButton title="Voltar ao dashboard" variant="ghost" onPress={() => onNavigate("dashboard")} />
+      <AppButton
+        title="Salvar perfil"
+        description="Atualizar os mesmos dados usados no site"
+        icon={<Ionicons name="save-outline" size={18} color={colors.background} />}
+        onPress={handleSave}
+        loading={saving}
+      />
+      <AppButton
+        title="Voltar ao dashboard"
+        variant="ghost"
+        icon={<Ionicons name="arrow-back-outline" size={18} color={colors.textSoft} />}
+        onPress={() => onNavigate("dashboard")}
+      />
     </ScrollView>
   )
 }
@@ -365,21 +472,37 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
   },
-  readOnly: {
-    color: colors.textSoft,
-    marginBottom: 8,
-    lineHeight: 20,
+  badgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: spacing.sm,
+  },
+  metricGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    marginTop: spacing.md,
+  },
+  halfMetric: {
+    width: "48%",
+  },
+  fullMetric: {
+    width: "100%",
   },
   groupLabel: {
     color: colors.textSoft,
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "800",
     marginBottom: 10,
   },
   choiceRow: {
     flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  choiceButton: {
+    width: "48%",
   },
 })

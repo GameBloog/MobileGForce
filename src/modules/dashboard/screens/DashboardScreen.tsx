@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { Ionicons } from "@expo/vector-icons"
 import {
+  Image,
   Linking,
   RefreshControl,
   ScrollView,
@@ -12,8 +14,10 @@ import { mediaApi } from "../../media/api"
 import { progressApi } from "../../progress/api"
 import { trainingApi } from "../../training/api"
 import { dietApi } from "../../diet/api"
+import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
+import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { StatusView } from "../../../shared/components/StatusView"
 import type {
   Aluno,
@@ -23,8 +27,8 @@ import type {
   PlanoTreino,
   YoutubeLatestContentResponse,
 } from "../../../shared/contracts/types"
-import { colors } from "../../../shared/theme/tokens"
-import { formatDate, isNotFoundError } from "../../../shared/utils/format"
+import { colors, radii, spacing } from "../../../shared/theme/tokens"
+import { formatDate, formatDayOfWeek, isNotFoundError } from "../../../shared/utils/format"
 import type { AppTab } from "../../../app/types"
 
 interface DashboardScreenProps {
@@ -41,13 +45,114 @@ interface DashboardData {
   fotosCount: number
 }
 
+interface UpcomingMoment {
+  title: string
+  helper: string
+}
+
+const getIsoDay = (date: Date) => {
+  const day = date.getDay()
+  return day === 0 ? 7 : day
+}
+
+const getFirstName = (name?: string | null) => {
+  if (!name) return "aluno"
+  return name.trim().split(/\s+/)[0] || "aluno"
+}
+
 const getSummaryText = (aluno: Aluno) => {
   const bits = [
     aluno.pesoKg ? `${aluno.pesoKg} kg` : null,
     aluno.alturaCm ? `${aluno.alturaCm} cm` : null,
     aluno.objetivos_atuais || null,
   ].filter(Boolean)
-  return bits.length ? bits.join(" • ") : "Complete seu perfil para ver seus dados principais."
+  return bits.length ? bits.join(" • ") : "Complete seu perfil para dar mais contexto ao seu acompanhamento."
+}
+
+const getRelativeLabel = (date: Date) => {
+  const today = new Date()
+  const compare = new Date(date)
+  today.setHours(0, 0, 0, 0)
+  compare.setHours(0, 0, 0, 0)
+  const diffDays = Math.round((compare.getTime() - today.getTime()) / 86400000)
+  if (diffDays === 0) return "Hoje"
+  if (diffDays === 1) return "Amanhã"
+  return formatDayOfWeek(getIsoDay(date))
+}
+
+const parseMealTime = (horario: string | null | undefined, ordem: number) => {
+  if (horario) {
+    const match = horario.match(/^([01]?\d|2[0-3]):([0-5]\d)$/)
+    if (match) {
+      return { hour: Number(match[1]), minute: Number(match[2]) }
+    }
+  }
+  return { hour: Math.min(22, 7 + ordem * 3), minute: 0 }
+}
+
+const getNextWorkout = (plano: PlanoTreino | null): UpcomingMoment | null => {
+  if (!plano?.dias?.length) return null
+  const sortedDays = [...plano.dias].sort((a, b) => a.ordem - b.ordem)
+  const now = new Date()
+
+  for (let offset = 0; offset <= 14; offset += 1) {
+    const candidateDate = new Date(now)
+    candidateDate.setDate(now.getDate() + offset)
+    const isoDay = getIsoDay(candidateDate)
+    const sameWeekDay = sortedDays.find((dia) => dia.diaSemana === isoDay)
+    if (sameWeekDay) {
+      return {
+        title: sameWeekDay.titulo,
+        helper: `${getRelativeLabel(candidateDate)} • ${formatDayOfWeek(sameWeekDay.diaSemana)}`,
+      }
+    }
+  }
+
+  const fallback = sortedDays[0]
+  return fallback
+    ? {
+        title: fallback.titulo,
+        helper: `Próximo foco • ${formatDayOfWeek(fallback.diaSemana)}`,
+      }
+    : null
+}
+
+const getNextMeal = (plano: PlanoDieta | null): UpcomingMoment | null => {
+  if (!plano?.dias?.length) return null
+  const now = new Date()
+  const sortedDays = [...plano.dias].sort((a, b) => a.ordem - b.ordem)
+
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const candidateDate = new Date(now)
+    candidateDate.setDate(now.getDate() + offset)
+    const isoDay = getIsoDay(candidateDate)
+
+    for (const dia of sortedDays) {
+      if (dia.diaSemana && dia.diaSemana !== isoDay) continue
+
+      const sortedMeals = [...dia.refeicoes].sort((a, b) => a.ordem - b.ordem)
+      for (const refeicao of sortedMeals) {
+        const time = parseMealTime(refeicao.horario, refeicao.ordem)
+        const mealDate = new Date(candidateDate)
+        mealDate.setHours(time.hour, time.minute, 0, 0)
+        if (mealDate < now) continue
+
+        return {
+          title: refeicao.nome,
+          helper: `${getRelativeLabel(candidateDate)} • ${refeicao.horario || dia.titulo}`,
+        }
+      }
+    }
+  }
+
+  const firstDay = sortedDays[0]
+  const firstMeal = firstDay?.refeicoes?.sort((a, b) => a.ordem - b.ordem)[0]
+  return firstDay && firstMeal
+    ? {
+        title: firstMeal.nome,
+        helper: `Rotina alimentar • ${firstDay.titulo}`,
+      }
+    : null
 }
 
 export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
@@ -100,12 +205,17 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
     void load()
   }, [])
 
+  const latestHistory = data?.historico[0]
+
+  const nextWorkout = useMemo(() => getNextWorkout(data?.treino || null), [data?.treino])
+  const nextMeal = useMemo(() => getNextMeal(data?.dieta || null), [data?.dieta])
+
   if (loading && !data) {
     return (
       <StatusView
         loading
         title="Carregando seu dashboard"
-        description="Buscando seus planos, histórico e conteúdo mais recente."
+        description="Buscando planos, histórico e conteúdo mais recente."
       />
     )
   }
@@ -127,8 +237,6 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
     return null
   }
 
-  const latestHistory = data.historico[0]
-
   return (
     <ScrollView
       style={styles.screen}
@@ -139,89 +247,176 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
           onRefresh={() => {
             void load("refresh")
           }}
-          tintColor={colors.primary}
+          tintColor={colors.accent}
         />
       }
     >
-      <AppCard title={`Olá, ${data.aluno.user?.nome || "aluno"}`}>
-        <Text style={styles.heroText}>{getSummaryText(data.aluno)}</Text>
-        <View style={styles.grid}>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Treino</Text>
-            <Text style={styles.metricValue}>
-              {data.treino ? data.treino.dias.length : 0} dia(s)
-            </Text>
+      <AppCard
+        tone="accent"
+        eyebrow="Dashboard"
+        title={`Olá, ${getFirstName(data.aluno.user?.nome)}`}
+        subtitle={getSummaryText(data.aluno)}
+      >
+        <View style={styles.badgeRow}>
+          <AppBadge
+            label={data.treino ? "Treino ativo" : "Treino pendente"}
+            variant={data.treino ? "success" : "warning"}
+          />
+          <AppBadge
+            label={data.dieta ? "Dieta ativa" : "Dieta pendente"}
+            variant={data.dieta ? "success" : "warning"}
+          />
+        </View>
+
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Próximo treino"
+            value={nextWorkout?.title || "Sem plano"}
+            helper={nextWorkout?.helper || "Seu professor ainda não configurou o treino."}
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Próxima refeição"
+            value={nextMeal?.title || "Sem plano"}
+            helper={nextMeal?.helper || "Seu professor ainda não configurou a dieta."}
+            tone="accent"
+            style={styles.halfMetric}
+          />
+        </View>
+      </AppCard>
+
+      <AppCard title="Visão rápida" subtitle="Um resumo do que está ativo para você hoje">
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Dias de treino"
+            value={String(data.treino?.dias.length || 0)}
+            helper="Dias no plano atual"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Dias de dieta"
+            value={String(data.dieta?.dias.length || 0)}
+            helper="Dias no plano atual"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Fotos"
+            value={String(data.fotosCount)}
+            helper="Registros de shape"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Arquivos"
+            value={String(data.arquivos.length)}
+            helper="Materiais recebidos"
+            style={styles.halfMetric}
+          />
+        </View>
+      </AppCard>
+
+      <AppCard title="Acesso rápido" subtitle="As áreas mais usadas do seu acompanhamento">
+        <View style={styles.actionGrid}>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Abrir treino"
+              description="Checklist do dia e cargas"
+              variant="secondary"
+              align="left"
+              icon={<Ionicons name="barbell-outline" size={18} color={colors.textSoft} />}
+              onPress={() => onNavigate("treino")}
+              style={styles.actionButton}
+            />
           </View>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Dieta</Text>
-            <Text style={styles.metricValue}>
-              {data.dieta ? data.dieta.dias.length : 0} dia(s)
-            </Text>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Abrir dieta"
+              description="Metas e refeições"
+              variant="secondary"
+              align="left"
+              icon={<Ionicons name="restaurant-outline" size={18} color={colors.textSoft} />}
+              onPress={() => onNavigate("dieta")}
+              style={styles.actionButton}
+            />
           </View>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Fotos</Text>
-            <Text style={styles.metricValue}>{data.fotosCount}</Text>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Ver evolução"
+              description="Métricas e histórico"
+              variant="secondary"
+              align="left"
+              icon={<Ionicons name="stats-chart-outline" size={18} color={colors.textSoft} />}
+              onPress={() => onNavigate("evolucao")}
+              style={styles.actionButton}
+            />
           </View>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Arquivos</Text>
-            <Text style={styles.metricValue}>{data.arquivos.length}</Text>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Fotos e arquivos"
+              description="Enviar shape e abrir materiais"
+              variant="secondary"
+              align="left"
+              icon={<Ionicons name="images-outline" size={18} color={colors.textSoft} />}
+              onPress={() => onNavigate("arquivos")}
+              style={styles.actionButton}
+            />
           </View>
         </View>
       </AppCard>
 
-      <AppCard title="Acesso rápido" subtitle="Tudo o que você já usa no site">
-        <AppButton title="Abrir perfil" variant="secondary" compact onPress={() => onNavigate("perfil")} />
-        <AppButton title="Abrir treino" variant="secondary" compact onPress={() => onNavigate("treino")} />
-        <AppButton title="Abrir dieta" variant="secondary" compact onPress={() => onNavigate("dieta")} />
-        <AppButton title="Ver evolução" variant="secondary" compact onPress={() => onNavigate("evolucao")} />
-        <AppButton title="Fotos e arquivos" variant="secondary" compact onPress={() => onNavigate("arquivos")} />
+      <AppCard title="Seu momento" subtitle="Leitura rápida do que merece atenção">
+        <View style={styles.contextCard}>
+          <Text style={styles.contextLabel}>Treino ativo</Text>
+          <Text style={styles.contextValue}>
+            {data.treino ? data.treino.nome : "Ainda não configurado"}
+          </Text>
+          <Text style={styles.contextHelper}>
+            {nextWorkout
+              ? `Próximo foco: ${nextWorkout.title} • ${nextWorkout.helper}`
+              : "Seu professor ainda não montou um plano de treino para esta área."}
+          </Text>
+        </View>
+
+        <View style={styles.contextCard}>
+          <Text style={styles.contextLabel}>Dieta ativa</Text>
+          <Text style={styles.contextValue}>
+            {data.dieta ? data.dieta.nome : "Ainda não configurada"}
+          </Text>
+          <Text style={styles.contextHelper}>
+            {data.dieta
+              ? `Objetivo: ${data.dieta.objetivo.toLowerCase()}`
+              : "Seu professor ainda não montou um plano alimentar para esta área."}
+          </Text>
+        </View>
+
+        <View style={styles.contextCard}>
+          <Text style={styles.contextLabel}>Último registro de evolução</Text>
+          <Text style={styles.contextValue}>
+            {latestHistory?.pesoKg ? `${latestHistory.pesoKg} kg` : "Sem registros"}
+          </Text>
+          <Text style={styles.contextHelper}>
+            {latestHistory
+              ? `${formatDate(latestHistory.dataRegistro)} • ${latestHistory.observacoes || "Sem observações"}`
+              : "Assim que houver registros, eles aparecerão aqui."}
+          </Text>
+        </View>
       </AppCard>
 
-      <AppCard title="Planos ativos">
-        <Text style={styles.sectionItem}>
-          Treino: {data.treino ? data.treino.nome : "Ainda não configurado"}
-        </Text>
-        <Text style={styles.sectionItem}>
-          Dieta: {data.dieta ? data.dieta.nome : "Ainda não configurada"}
-        </Text>
-        <Text style={styles.sectionItem}>
-          Objetivo alimentar: {data.dieta ? data.dieta.objetivo : "-"}
-        </Text>
-      </AppCard>
-
-      <AppCard title="Último registro de evolução">
-        {latestHistory ? (
-          <>
-            <Text style={styles.sectionItem}>
-              Data: {formatDate(latestHistory.dataRegistro)}
-            </Text>
-            <Text style={styles.sectionItem}>
-              Peso: {latestHistory.pesoKg ? `${latestHistory.pesoKg} kg` : "-"}
-            </Text>
-            <Text style={styles.sectionItem}>
-              % Gordura:{" "}
-              {latestHistory.percentualGordura
-                ? `${latestHistory.percentualGordura}%`
-                : "-"}
-            </Text>
-            <Text style={styles.sectionItem}>
-              Observações: {latestHistory.observacoes || "-"}
-            </Text>
-          </>
-        ) : (
-          <Text style={styles.emptyText}>Você ainda não possui registros de evolução.</Text>
-        )}
-      </AppCard>
-
-      <AppCard title="Conteúdo da semana">
+      <AppCard title="Conteúdo da semana" subtitle="O mesmo conteúdo usado no site">
         {data.youtube.video ? (
           <>
+            <Image
+              source={{ uri: data.youtube.video.thumbnailUrl }}
+              style={styles.videoThumb}
+            />
             <Text style={styles.videoTitle}>{data.youtube.video.title}</Text>
             <Text style={styles.videoMeta}>
               {data.youtube.video.channelTitle} • {formatDate(data.youtube.video.publishedAt)}
             </Text>
             <AppButton
               title="Assistir vídeo"
+              description="Abrir no YouTube"
+              icon={<Ionicons name="play-circle-outline" size={18} color={colors.background} />}
               onPress={() => {
                 void Linking.openURL(data.youtube.video!.watchUrl)
               }}
@@ -231,6 +426,12 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
           <Text style={styles.emptyText}>Nenhum vídeo recente disponível no momento.</Text>
         )}
       </AppCard>
+
+      {error ? (
+        <AppCard tone="soft" title="Aviso de atualização" subtitle="Parte do conteúdo pode estar desatualizada">
+          <Text style={styles.errorText}>{error}</Text>
+        </AppCard>
+      ) : null}
     </ScrollView>
   )
 }
@@ -241,58 +442,85 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
   },
-  heroText: {
-    color: colors.textSoft,
-    lineHeight: 22,
-    marginBottom: 16,
+  badgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: spacing.md,
   },
-  grid: {
+  metricGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
   },
-  metricCard: {
+  halfMetric: {
     width: "48%",
+  },
+  actionGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  actionCell: {
+    width: "48%",
+  },
+  actionButton: {
+    minHeight: 92,
+  },
+  contextCard: {
     backgroundColor: colors.backgroundSoft,
-    borderRadius: 18,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
-  metricLabel: {
+  contextLabel: {
     color: colors.textMuted,
     fontSize: 12,
+    fontWeight: "800",
     textTransform: "uppercase",
-    letterSpacing: 1,
+    letterSpacing: 0.8,
   },
-  metricValue: {
+  contextValue: {
     color: colors.text,
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: "900",
-    marginTop: 8,
+    marginTop: spacing.xs,
+    lineHeight: 22,
   },
-  sectionItem: {
-    color: colors.textSoft,
-    marginBottom: 8,
-    lineHeight: 20,
+  contextHelper: {
+    color: colors.textMuted,
+    marginTop: 6,
+    lineHeight: 19,
+  },
+  videoThumb: {
+    width: "100%",
+    height: 180,
+    borderRadius: radii.md,
+    backgroundColor: colors.backgroundSoft,
+    marginBottom: spacing.md,
+  },
+  videoTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "900",
+    lineHeight: 24,
+    marginBottom: spacing.xs,
+  },
+  videoMeta: {
+    color: colors.textMuted,
+    lineHeight: 19,
+    marginBottom: spacing.md,
   },
   emptyText: {
     color: colors.textMuted,
     lineHeight: 20,
   },
-  videoTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: "800",
-    lineHeight: 22,
-    marginBottom: 6,
-  },
-  videoMeta: {
+  errorText: {
     color: colors.textMuted,
-    marginBottom: 12,
+    lineHeight: 20,
   },
 })

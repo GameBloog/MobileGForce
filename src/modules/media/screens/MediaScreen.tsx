@@ -9,16 +9,19 @@ import {
   Text,
   View,
 } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
 import * as ImagePicker from "expo-image-picker"
 import { alunoApi } from "../../aluno/api"
 import { mediaApi } from "../api"
+import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
 import { AppInput } from "../../../shared/components/AppInput"
+import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { StatusView } from "../../../shared/components/StatusView"
 import type { ArquivoAluno, FotoShape } from "../../../shared/contracts/types"
 import type { AppTab } from "../../../app/types"
-import { colors } from "../../../shared/theme/tokens"
+import { colors, radii, spacing } from "../../../shared/theme/tokens"
 import { formatDateTime } from "../../../shared/utils/format"
 
 interface MediaScreenProps {
@@ -177,47 +180,85 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
           onRefresh={() => {
             void load("refresh")
           }}
-          tintColor={colors.primary}
+          tintColor={colors.accent}
         />
       }
     >
-      <AppCard title="Minhas fotos de shape" subtitle="Você pode enviar e apagar suas próprias fotos">
+      <AppCard
+        tone="accent"
+        eyebrow="Mídia"
+        title="Seu acervo de acompanhamento"
+        subtitle="Fotos de shape e arquivos do professor ficam centralizados aqui."
+      >
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Fotos"
+            value={String(photos.length)}
+            helper="Registros enviados por você"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Arquivos"
+            value={String(files.length)}
+            helper="Materiais recebidos"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+        </View>
+      </AppCard>
+
+      <AppCard title="Enviar nova foto" subtitle="Escolha a origem e descreva o contexto do registro">
         <AppInput
           label="Descrição da próxima foto"
           value={description}
           onChangeText={setDescription}
           placeholder="Ex.: evolução março, frente relaxada"
         />
-        <AppButton
-          title="Escolher da galeria"
-          onPress={() => {
-            void handlePickImage()
-          }}
-          loading={uploading}
-        />
-        <AppButton
-          title="Usar câmera"
-          variant="secondary"
-          onPress={() => {
-            void handleTakePhoto()
-          }}
-          loading={uploading}
-        />
+        <View style={styles.actionRow}>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Galeria"
+              description="Escolher imagem já existente"
+              icon={<Ionicons name="images-outline" size={18} color={colors.background} />}
+              onPress={() => {
+                void handlePickImage()
+              }}
+              loading={uploading}
+            />
+          </View>
+          <View style={styles.actionCell}>
+            <AppButton
+              title="Câmera"
+              description="Registrar agora"
+              variant="secondary"
+              icon={<Ionicons name="camera-outline" size={18} color={colors.textSoft} />}
+              onPress={() => {
+                void handleTakePhoto()
+              }}
+              loading={uploading}
+            />
+          </View>
+        </View>
+      </AppCard>
 
+      <AppCard title="Minhas fotos de shape" subtitle="Acompanhe o histórico visual da sua evolução">
         {photos.length > 0 ? (
-          photos.map((photo) => (
-            <View key={photo.id} style={styles.photoCard}>
-              <Image source={{ uri: photo.url }} style={styles.photo} />
-              <Text style={styles.photoDescription}>{photo.descricao || "Sem descrição"}</Text>
-              <Text style={styles.photoMeta}>{formatDateTime(photo.createdAt)}</Text>
-              <AppButton
-                title="Excluir foto"
-                compact
-                variant="danger"
-                onPress={() => handleDeletePhoto(photo.id)}
-              />
-            </View>
-          ))
+          <View style={styles.photoGrid}>
+            {photos.map((photo) => (
+              <View key={photo.id} style={styles.photoCard}>
+                <Image source={{ uri: photo.url }} style={styles.photo} />
+                <Text style={styles.photoDescription}>{photo.descricao || "Sem descrição"}</Text>
+                <Text style={styles.photoMeta}>{formatDateTime(photo.createdAt)}</Text>
+                <AppButton
+                  title="Excluir"
+                  compact
+                  variant="danger"
+                  onPress={() => handleDeletePhoto(photo.id)}
+                />
+              </View>
+            ))}
+          </View>
         ) : (
           <Text style={styles.emptyText}>Nenhuma foto enviada ainda.</Text>
         )}
@@ -227,15 +268,19 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
         {files.length > 0 ? (
           files.map((file) => (
             <View key={file.id} style={styles.fileCard}>
+              <AppBadge
+                label={file.tipo === "TREINO" ? "Treino" : "Dieta"}
+                variant={file.tipo === "TREINO" ? "accent" : "warning"}
+              />
               <Text style={styles.fileTitle}>{file.titulo}</Text>
-              <Text style={styles.fileMeta}>
-                {file.tipo} • {formatDateTime(file.createdAt)}
-              </Text>
+              <Text style={styles.fileMeta}>{formatDateTime(file.createdAt)}</Text>
               <Text style={styles.fileMeta}>{file.descricao || "Sem descrição"}</Text>
               <AppButton
                 title="Abrir arquivo"
+                description="Abrir link externo"
                 compact
                 variant="secondary"
+                icon={<Ionicons name="open-outline" size={16} color={colors.textSoft} />}
                 onPress={() => {
                   void Linking.openURL(file.url)
                 }}
@@ -247,7 +292,12 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
         )}
       </AppCard>
 
-      <AppButton title="Voltar ao dashboard" variant="ghost" onPress={() => onNavigate("dashboard")} />
+      <AppButton
+        title="Voltar ao dashboard"
+        variant="ghost"
+        icon={<Ionicons name="arrow-back-outline" size={18} color={colors.textSoft} />}
+        onPress={() => onNavigate("dashboard")}
+      />
     </ScrollView>
   )
 }
@@ -258,44 +308,70 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
+  },
+  metricGrid: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  halfMetric: {
+    width: "48%",
+  },
+  actionRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  actionCell: {
+    width: "48%",
+  },
+  photoGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
   },
   photoCard: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 14,
-    marginTop: 14,
+    width: "48%",
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.sm,
+    marginBottom: spacing.sm,
   },
   photo: {
     width: "100%",
     aspectRatio: 4 / 5,
-    borderRadius: 18,
-    marginBottom: 10,
-    backgroundColor: colors.backgroundSoft,
+    borderRadius: radii.md,
+    marginBottom: spacing.sm,
+    backgroundColor: colors.surfaceStrong,
   },
   photoDescription: {
     color: colors.text,
-    fontWeight: "700",
+    fontWeight: "800",
     marginBottom: 4,
+    lineHeight: 18,
   },
   photoMeta: {
     color: colors.textMuted,
-    marginBottom: 10,
+    marginBottom: spacing.sm,
+    fontSize: 12,
+    lineHeight: 18,
   },
   fileCard: {
     backgroundColor: colors.backgroundSoft,
-    borderRadius: 18,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
   fileTitle: {
     color: colors.text,
     fontSize: 16,
-    fontWeight: "800",
-    marginBottom: 4,
+    fontWeight: "900",
+    marginTop: spacing.sm,
+    marginBottom: 6,
   },
   fileMeta: {
     color: colors.textMuted,
@@ -304,5 +380,6 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     color: colors.textMuted,
+    lineHeight: 20,
   },
 })

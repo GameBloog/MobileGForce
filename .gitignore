@@ -2,3 +2,15 @@
 .expo-shared
 node_modules
 dist
+.env
+.env.local
+credentials.json
+google-service-account*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.apk
+*.aab
+*.ipa

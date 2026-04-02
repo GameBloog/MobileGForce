@@ -1,6 +1,7 @@
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native"
+import { AppBadge } from "./AppBadge"
 import { AppButton } from "./AppButton"
-import { colors } from "../theme/tokens"
+import { colors, spacing } from "../theme/tokens"
 
 interface StatusViewProps {
   title: string
@@ -19,14 +20,17 @@ export function StatusView({
 }: StatusViewProps) {
   return (
     <View style={styles.container}>
-      {loading ? <ActivityIndicator size="large" color={colors.primary} /> : null}
-      <Text style={styles.title}>{title}</Text>
-      {description ? <Text style={styles.description}>{description}</Text> : null}
-      {actionLabel && onAction ? (
-        <View style={styles.action}>
-          <AppButton title={actionLabel} onPress={onAction} />
-        </View>
-      ) : null}
+      <View style={styles.card}>
+        <AppBadge label={loading ? "Sincronizando" : "Status"} variant="accent" />
+        {loading ? <ActivityIndicator size="large" color={colors.accent} style={styles.loader} /> : null}
+        <Text style={styles.title}>{title}</Text>
+        {description ? <Text style={styles.description}>{description}</Text> : null}
+        {actionLabel && onAction ? (
+          <View style={styles.action}>
+            <AppButton title={actionLabel} onPress={onAction} />
+          </View>
+        ) : null}
+      </View>
     </View>
   )
 }
@@ -36,24 +40,38 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 24,
+    paddingHorizontal: spacing.xl,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 420,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+    alignItems: "center",
+  },
+  loader: {
+    marginTop: spacing.lg,
   },
   title: {
     color: colors.text,
-    fontSize: 20,
-    fontWeight: "800",
-    marginTop: 14,
+    fontSize: 24,
+    fontWeight: "900",
+    marginTop: spacing.lg,
     textAlign: "center",
+    lineHeight: 28,
   },
   description: {
     color: colors.textMuted,
     textAlign: "center",
-    marginTop: 8,
+    marginTop: spacing.sm,
     lineHeight: 20,
   },
   action: {
     width: "100%",
-    maxWidth: 280,
-    marginTop: 16,
+    marginTop: spacing.lg,
   },
 })

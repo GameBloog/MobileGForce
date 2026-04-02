@@ -1,17 +1,14 @@
 import { useEffect, useMemo, useState } from "react"
-import {
-  Alert,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native"
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
 import { alunoApi } from "../../aluno/api"
 import { trainingApi } from "../api"
+import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
 import { AppInput } from "../../../shared/components/AppInput"
+import { AppMetricCard } from "../../../shared/components/AppMetricCard"
+import { AppProgressBar } from "../../../shared/components/AppProgressBar"
 import { StatusView } from "../../../shared/components/StatusView"
 import type {
   PlanoTreino,
@@ -20,7 +17,7 @@ import type {
   TreinoCheckin,
 } from "../../../shared/contracts/types"
 import type { AppTab } from "../../../app/types"
-import { colors } from "../../../shared/theme/tokens"
+import { colors, radii, spacing } from "../../../shared/theme/tokens"
 import {
   formatDate,
   formatDateTime,
@@ -55,6 +52,29 @@ function buildDrafts(checkin: TreinoCheckin) {
   }, {})
 }
 
+const getCompletion = (checkin: TreinoCheckin | null) => {
+  if (!checkin || checkin.exercicios.length === 0) return 0
+  const done = checkin.exercicios.filter((exercise) => exercise.concluido).length
+  return Math.round((done / checkin.exercicios.length) * 100)
+}
+
+const getTimelineBadge = (
+  event: TimelineEventoTreino,
+): { label: string; variant: "neutral" | "accent" | "success" | "warning" | "danger" } => {
+  switch (event.tipo) {
+    case "TREINO_INICIADO":
+      return { label: "Iniciado", variant: "warning" }
+    case "EXERCICIO_CONCLUIDO":
+      return { label: "Exercício", variant: "success" }
+    case "TREINO_FINALIZADO":
+      return { label: "Finalizado", variant: "success" }
+    case "COMENTARIO_PROFESSOR":
+      return { label: "Professor", variant: "accent" }
+    default:
+      return { label: "Evento", variant: "neutral" }
+  }
+}
+
 export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
   const [plano, setPlano] = useState<PlanoTreino | null>(null)
   const [checkins, setCheckins] = useState<TreinoCheckin[]>([])
@@ -87,8 +107,7 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
         trainingApi.listProgress(aluno.id),
       ])
 
-      const openCheckin =
-        latestCheckins.find((item) => item.status === "INICIADO") || null
+      const openCheckin = latestCheckins.find((item) => item.status === "INICIADO") || null
 
       setPlano(planoAtivo)
       setCheckins(latestCheckins)
@@ -124,6 +143,10 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     }
     return plano?.dias.find((dia) => dia.id === selectedDayId) || null
   }, [currentCheckin, plano, selectedDayId])
+
+  const completion = useMemo(() => getCompletion(currentCheckin), [currentCheckin])
+  const completedExercises = currentCheckin?.exercicios.filter((item) => item.concluido).length || 0
+  const totalExercises = currentCheckin?.exercicios.length || selectedDay?.exercicios.length || 0
 
   const handleStart = async () => {
     if (!selectedDayId) {
@@ -173,10 +196,7 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     if (!currentCheckin) return
     setSubmittingId("finalize")
     try {
-      await trainingApi.finalizeCheckin(
-        currentCheckin.id,
-        dayComment.trim() || undefined,
-      )
+      await trainingApi.finalizeCheckin(currentCheckin.id, dayComment.trim() || undefined)
       await load()
     } catch (finalizeError) {
       Alert.alert(
@@ -232,36 +252,62 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
           onRefresh={() => {
             void load("refresh")
           }}
-          tintColor={colors.primary}
+          tintColor={colors.accent}
         />
       }
     >
-      <AppCard title={plano.nome} subtitle="Seu treino ativo">
-        <Text style={styles.sectionItem}>
-          Dias disponíveis: {plano.dias.length}
-        </Text>
-        <Text style={styles.sectionItem}>
-          Check-ins recentes: {checkins.length}
-        </Text>
+      <AppCard
+        tone="accent"
+        eyebrow="Treino"
+        title={plano.nome}
+        subtitle={
+          currentCheckin
+            ? `Sessão em andamento: ${currentCheckin.treinoDia.titulo}`
+            : "Seu treino ativo com foco em ação, progresso e registro."
+        }
+      >
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Dias"
+            value={String(plano.dias.length)}
+            helper="Dias disponíveis no plano"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Check-ins"
+            value={String(checkins.length)}
+            helper="Sessões registradas"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+        </View>
+
         {currentCheckin ? (
-          <Text style={styles.openBadge}>
-            Treino em andamento: {currentCheckin.treinoDia.titulo}
+          <AppProgressBar
+            value={completion}
+            label="Sessão atual"
+            helper={`${completedExercises}/${totalExercises} exercícios concluídos`}
+          />
+        ) : (
+          <Text style={styles.heroHint}>
+            Escolha o dia em foco para iniciar o treino com menos atrito e mais clareza.
           </Text>
-        ) : null}
+        )}
       </AppCard>
 
-      <AppCard title="Escolha do dia">
-        <View style={styles.chipWrap}>
-          {plano.dias.map((dia) => (
-            <AppButton
-              key={dia.id}
-              title={`${dia.titulo} • ${formatDayOfWeek(dia.diaSemana)}`}
-              compact
-              variant={selectedDayId === dia.id ? "primary" : "secondary"}
-              onPress={() => setSelectedDayId(dia.id)}
-            />
-          ))}
-        </View>
+      <AppCard title="Escolha do dia" subtitle="O app destaca o dia que você vai executar agora">
+        {plano.dias.map((dia) => (
+          <AppButton
+            key={dia.id}
+            title={dia.titulo}
+            description={formatDayOfWeek(dia.diaSemana)}
+            compact
+            variant={selectedDayId === dia.id ? "primary" : "secondary"}
+            onPress={() => setSelectedDayId(dia.id)}
+            style={styles.fullButton}
+          />
+        ))}
       </AppCard>
 
       {selectedDay ? (
@@ -271,49 +317,98 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
         >
           {!currentCheckin ? (
             <>
+              {selectedDay.metodo || selectedDay.observacoes ? (
+                <View style={styles.notePanel}>
+                  {selectedDay.metodo ? (
+                    <Text style={styles.noteText}>Método: {selectedDay.metodo}</Text>
+                  ) : null}
+                  {selectedDay.observacoes ? (
+                    <Text style={styles.noteText}>{selectedDay.observacoes}</Text>
+                  ) : null}
+                </View>
+              ) : null}
+
               {selectedDay.exercicios.map((exercise) => (
-                <View key={exercise.id} style={styles.exercisePreview}>
-                  <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                <View key={exercise.id} style={styles.exerciseCard}>
+                  <View style={styles.exerciseHeader}>
+                    <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                    <AppBadge label={exercise.exercicio.grupamentoMuscular} variant="neutral" />
+                  </View>
                   <Text style={styles.exerciseMeta}>
-                    {exercise.series || "-"} séries • {exercise.repeticoes || "-"} repetições
+                    Planejado: {exercise.series || "-"} séries • {exercise.repeticoes || "-"} reps
                   </Text>
                   <Text style={styles.exerciseMeta}>
-                    Carga sugerida: {exercise.cargaSugerida ? `${exercise.cargaSugerida} kg` : "-"}
+                    Carga sugerida:{" "}
+                    {exercise.cargaSugerida ? `${exercise.cargaSugerida} kg` : "-"}
                   </Text>
+                  {exercise.metodo || exercise.observacoes ? (
+                    <Text style={styles.exerciseMeta}>
+                      {exercise.metodo || exercise.observacoes}
+                    </Text>
+                  ) : null}
                 </View>
               ))}
+
               <AppButton
                 title="Iniciar treino"
+                description="Abrir sessão e começar a registrar"
+                icon={<Ionicons name="play-outline" size={18} color={colors.background} />}
                 onPress={handleStart}
                 loading={submittingId === "start"}
               />
             </>
           ) : (
             <>
+              <AppBadge label="Treino em andamento" variant="accent" />
+
               {currentCheckin.exercicios.map((exercise) => {
                 const draft = drafts[exercise.treinoDiaExercicioId]
                 if (!draft) return null
                 return (
-                  <View key={exercise.id} style={styles.exerciseEditor}>
-                    <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                  <View key={exercise.id} style={styles.exerciseCard}>
+                    <View style={styles.exerciseHeader}>
+                      <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
+                      <AppBadge
+                        label={draft.concluido ? "Concluído" : "Pendente"}
+                        variant={draft.concluido ? "success" : "warning"}
+                      />
+                    </View>
+
                     <Text style={styles.exerciseMeta}>
                       Planejado: {exercise.treinoDiaExercicio.series || "-"} séries •{" "}
                       {exercise.treinoDiaExercicio.repeticoes || "-"} reps
                     </Text>
-                    <AppButton
-                      title={draft.concluido ? "Concluído" : "Marcar como concluído"}
-                      compact
-                      variant={draft.concluido ? "primary" : "secondary"}
-                      onPress={() =>
-                        setDrafts((current) => ({
-                          ...current,
-                          [exercise.treinoDiaExercicioId]: {
-                            ...draft,
-                            concluido: !draft.concluido,
-                          },
-                        }))
-                      }
-                    />
+                    <Text style={styles.exerciseMeta}>
+                      Grupamento: {exercise.exercicio.grupamentoMuscular}
+                    </Text>
+
+                    <View style={styles.inlineActions}>
+                      <AppButton
+                        title={draft.concluido ? "Marcar pendente" : "Marcar concluído"}
+                        compact
+                        variant={draft.concluido ? "secondary" : "primary"}
+                        onPress={() =>
+                          setDrafts((current) => ({
+                            ...current,
+                            [exercise.treinoDiaExercicioId]: {
+                              ...draft,
+                              concluido: !draft.concluido,
+                            },
+                          }))
+                        }
+                        style={styles.inlineButton}
+                      />
+                      <AppButton
+                        title="Salvar"
+                        compact
+                        onPress={() => {
+                          void handleSaveExercise(exercise.treinoDiaExercicioId)
+                        }}
+                        loading={submittingId === exercise.treinoDiaExercicioId}
+                        style={styles.inlineButton}
+                      />
+                    </View>
+
                     <AppInput
                       label="Carga real (kg)"
                       keyboardType="numeric"
@@ -355,17 +450,10 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
                       }
                       multiline
                     />
-                    <AppButton
-                      title="Salvar exercício"
-                      compact
-                      onPress={() => {
-                        void handleSaveExercise(exercise.treinoDiaExercicioId)
-                      }}
-                      loading={submittingId === exercise.treinoDiaExercicioId}
-                    />
                   </View>
                 )
               })}
+
               <AppInput
                 label="Comentário final do treino"
                 value={dayComment}
@@ -374,6 +462,8 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
               />
               <AppButton
                 title="Finalizar treino"
+                description="Encerrar a sessão atual"
+                icon={<Ionicons name="checkmark-circle-outline" size={18} color={colors.background} />}
                 onPress={() => {
                   void handleFinalize()
                 }}
@@ -384,33 +474,46 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
         </AppCard>
       ) : null}
 
-      <AppCard title="Linha do tempo recente">
+      <AppCard title="Linha do tempo recente" subtitle="Eventos mais recentes do seu treino">
         {timeline.length > 0 ? (
-          timeline.slice(0, 6).map((item) => (
-            <View key={item.id} style={styles.timelineItem}>
-              <Text style={styles.timelineTitle}>{item.treinoDiaTitulo}</Text>
-              <Text style={styles.timelineMeta}>{item.descricao}</Text>
-              <Text style={styles.timelineMeta}>{formatDateTime(item.dataHora)}</Text>
-            </View>
-          ))
+          timeline.slice(0, 6).map((item) => {
+            const badge = getTimelineBadge(item)
+            return (
+              <View key={item.id} style={styles.timelineItem}>
+                <AppBadge label={badge.label} variant={badge.variant} />
+                <Text style={styles.timelineTitle}>{item.treinoDiaTitulo}</Text>
+                <Text style={styles.timelineMeta}>{item.descricao}</Text>
+                <Text style={styles.timelineMeta}>{formatDateTime(item.dataHora)}</Text>
+              </View>
+            )
+          })
         ) : (
           <Text style={styles.emptyText}>Sem eventos recentes de treino.</Text>
         )}
       </AppCard>
 
-      <AppCard title="Seu progresso">
+      <AppCard title="Carga e consistência" subtitle="Os exercícios com histórico mais recente">
         {progress.length > 0 ? (
-          progress.slice(0, 4).map((serie) => (
-            <View key={serie.exercicioId} style={styles.progressItem}>
-              <Text style={styles.exerciseTitle}>{serie.exercicioNome}</Text>
-              <Text style={styles.exerciseMeta}>
-                Último registro:{" "}
-                {serie.pontos[0]
-                  ? `${serie.pontos[0].cargaReal ?? "-"} kg em ${formatDate(serie.pontos[0].data)}`
-                  : "-"}
-              </Text>
-            </View>
-          ))
+          progress.slice(0, 4).map((serie) => {
+            const latestPoint = serie.pontos[0]
+            return (
+              <View key={serie.exercicioId} style={styles.progressItem}>
+                <View style={styles.exerciseHeader}>
+                  <Text style={styles.exerciseTitle}>{serie.exercicioNome}</Text>
+                  <AppBadge label={serie.grupamentoMuscular} variant="neutral" />
+                </View>
+                <Text style={styles.exerciseMeta}>
+                  Último registro:{" "}
+                  {latestPoint
+                    ? `${latestPoint.cargaReal ?? "-"} kg • ${formatDate(latestPoint.data)}`
+                    : "-"}
+                </Text>
+                <Text style={styles.exerciseMeta}>
+                  Histórico: {serie.pontos.length} ponto(s) registrado(s)
+                </Text>
+              </View>
+            )
+          })
         ) : (
           <Text style={styles.emptyText}>O progresso aparecerá após seus check-ins.</Text>
         )}
@@ -425,59 +528,84 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
   },
-  sectionItem: {
-    color: colors.textSoft,
-    marginBottom: 8,
-  },
-  openBadge: {
-    marginTop: 8,
-    color: colors.textSoft,
-    fontWeight: "700",
-  },
-  chipWrap: {
+  metricGrid: {
     flexDirection: "row",
-    flexWrap: "wrap",
     justifyContent: "space-between",
+    marginBottom: spacing.md,
   },
-  exercisePreview: {
+  halfMetric: {
+    width: "48%",
+  },
+  heroHint: {
+    color: colors.textMuted,
+    lineHeight: 20,
+  },
+  fullButton: {
+    width: "100%",
+  },
+  notePanel: {
     backgroundColor: colors.backgroundSoft,
-    borderRadius: 18,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
-  exerciseEditor: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 14,
-    marginTop: 14,
+  noteText: {
+    color: colors.textSoft,
+    lineHeight: 20,
+    marginBottom: 4,
+  },
+  exerciseCard: {
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginTop: spacing.sm,
+  },
+  exerciseHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: spacing.xs,
   },
   exerciseTitle: {
     color: colors.text,
     fontSize: 16,
-    fontWeight: "800",
-    marginBottom: 6,
+    fontWeight: "900",
+    lineHeight: 20,
+    flex: 1,
+    marginRight: spacing.sm,
   },
   exerciseMeta: {
     color: colors.textMuted,
     marginBottom: 6,
     lineHeight: 18,
   },
+  inlineActions: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: spacing.xs,
+  },
+  inlineButton: {
+    width: "48%",
+  },
   timelineItem: {
     backgroundColor: colors.backgroundSoft,
-    borderRadius: 16,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 12,
-    marginBottom: 10,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
   timelineTitle: {
     color: colors.text,
-    fontWeight: "800",
+    fontWeight: "900",
+    marginTop: spacing.sm,
     marginBottom: 4,
   },
   timelineMeta: {
@@ -485,9 +613,15 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   progressItem: {
-    marginBottom: 12,
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
   emptyText: {
     color: colors.textMuted,
+    lineHeight: 20,
   },
 })

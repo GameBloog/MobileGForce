@@ -1,22 +1,19 @@
 import { useEffect, useMemo, useState } from "react"
-import {
-  Alert,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native"
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
 import { alunoApi } from "../../aluno/api"
 import { dietApi } from "../api"
+import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
 import { AppInput } from "../../../shared/components/AppInput"
+import { AppMetricCard } from "../../../shared/components/AppMetricCard"
+import { AppProgressBar } from "../../../shared/components/AppProgressBar"
 import { StatusView } from "../../../shared/components/StatusView"
-import type { DietaCheckin, PlanoDieta } from "../../../shared/contracts/types"
+import type { DietaCheckin, DietaRefeicao, PlanoDieta } from "../../../shared/contracts/types"
 import type { AppTab } from "../../../app/types"
-import { colors } from "../../../shared/theme/tokens"
-import { formatDayOfWeek, isNotFoundError } from "../../../shared/utils/format"
+import { colors, radii, spacing } from "../../../shared/theme/tokens"
+import { formatDateTime, formatDayOfWeek, isNotFoundError } from "../../../shared/utils/format"
 
 interface DietScreenProps {
   onNavigate: (tab: AppTab) => void
@@ -35,6 +32,25 @@ function buildDrafts(checkin: DietaCheckin) {
     }
     return acc
   }, {})
+}
+
+const getCompletion = (checkin: DietaCheckin | null) => {
+  if (!checkin || checkin.refeicoes.length === 0) return 0
+  const done = checkin.refeicoes.filter((item) => item.concluida).length
+  return Math.round((done / checkin.refeicoes.length) * 100)
+}
+
+const getMealSummary = (meal: DietaRefeicao) => {
+  return meal.itens.reduce(
+    (acc, item) => {
+      acc.calorias += item.calorias
+      acc.proteinas += item.proteinas
+      acc.carboidratos += item.carboidratos
+      acc.gorduras += item.gorduras
+      return acc
+    },
+    { calorias: 0, proteinas: 0, carboidratos: 0, gorduras: 0 },
+  )
 }
 
 export function DietScreen({ onNavigate }: DietScreenProps) {
@@ -65,8 +81,7 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         dietApi.listCheckins(aluno.id, 20),
       ])
 
-      const openCheckin =
-        latestCheckins.find((item) => item.status === "INICIADO") || null
+      const openCheckin = latestCheckins.find((item) => item.status === "INICIADO") || null
 
       setPlano(planoAtivo)
       setCheckins(latestCheckins)
@@ -100,6 +115,10 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     }
     return plano?.dias.find((dia) => dia.id === selectedDayId) || null
   }, [currentCheckin, plano, selectedDayId])
+
+  const completion = useMemo(() => getCompletion(currentCheckin), [currentCheckin])
+  const completedMeals = currentCheckin?.refeicoes.filter((item) => item.concluida).length || 0
+  const totalMeals = currentCheckin?.refeicoes.length || selectedDay?.refeicoes.length || 0
 
   const handleStart = async () => {
     if (!selectedDayId) {
@@ -203,43 +222,70 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
           onRefresh={() => {
             void load("refresh")
           }}
-          tintColor={colors.primary}
+          tintColor={colors.accent}
         />
       }
     >
-      <AppCard title={plano.nome} subtitle={`Objetivo: ${plano.objetivo}`}>
-        <View style={styles.goalGrid}>
-          <View style={styles.goalCard}>
-            <Text style={styles.goalLabel}>Calorias</Text>
-            <Text style={styles.goalValue}>{Math.round(plano.caloriasMeta)} kcal</Text>
-          </View>
-          <View style={styles.goalCard}>
-            <Text style={styles.goalLabel}>Proteína</Text>
-            <Text style={styles.goalValue}>{Math.round(plano.proteinasMetaG)} g</Text>
-          </View>
-          <View style={styles.goalCard}>
-            <Text style={styles.goalLabel}>Carbo</Text>
-            <Text style={styles.goalValue}>{Math.round(plano.carboidratosMetaG)} g</Text>
-          </View>
-          <View style={styles.goalCard}>
-            <Text style={styles.goalLabel}>Gordura</Text>
-            <Text style={styles.goalValue}>{Math.round(plano.gordurasMetaG)} g</Text>
-          </View>
+      <AppCard
+        tone="accent"
+        eyebrow="Dieta"
+        title={plano.nome}
+        subtitle={`Objetivo: ${plano.objetivo.toLowerCase()}`}
+      >
+        <View style={styles.metricGrid}>
+          <AppMetricCard
+            label="Calorias"
+            value={`${Math.round(plano.caloriasMeta)} kcal`}
+            helper="Meta diária"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Proteína"
+            value={`${Math.round(plano.proteinasMetaG)} g`}
+            helper="Meta diária"
+            tone="accent"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Carbo"
+            value={`${Math.round(plano.carboidratosMetaG)} g`}
+            helper="Meta diária"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Gordura"
+            value={`${Math.round(plano.gordurasMetaG)} g`}
+            helper="Meta diária"
+            style={styles.halfMetric}
+          />
         </View>
+
+        {currentCheckin ? (
+          <AppProgressBar
+            value={completion}
+            label="Dia alimentar atual"
+            helper={`${completedMeals}/${totalMeals} refeições concluídas`}
+          />
+        ) : (
+          <Text style={styles.heroHint}>
+            Selecione o dia alimentar para acompanhar refeições, observações e aderência.
+          </Text>
+        )}
       </AppCard>
 
-      <AppCard title="Escolha do dia alimentar">
-        <View style={styles.chipWrap}>
-          {plano.dias.map((dia) => (
-            <AppButton
-              key={dia.id}
-              title={`${dia.titulo} • ${formatDayOfWeek(dia.diaSemana)}`}
-              compact
-              variant={selectedDayId === dia.id ? "primary" : "secondary"}
-              onPress={() => setSelectedDayId(dia.id)}
-            />
-          ))}
-        </View>
+      <AppCard title="Escolha do dia" subtitle="Use o dia em foco para reduzir atrito no check-in">
+        {plano.dias.map((dia) => (
+          <AppButton
+            key={dia.id}
+            title={dia.titulo}
+            description={formatDayOfWeek(dia.diaSemana)}
+            compact
+            variant={selectedDayId === dia.id ? "primary" : "secondary"}
+            onPress={() => setSelectedDayId(dia.id)}
+            style={styles.fullButton}
+          />
+        ))}
       </AppCard>
 
       {selectedDay ? (
@@ -249,48 +295,84 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         >
           {!currentCheckin ? (
             <>
-              {selectedDay.refeicoes.map((meal) => (
-                <View key={meal.id} style={styles.mealPreview}>
-                  <Text style={styles.mealTitle}>{meal.nome}</Text>
-                  <Text style={styles.mealMeta}>
-                    Horário: {meal.horario || "Livre"} • Itens: {meal.itens.length}
-                  </Text>
-                </View>
-              ))}
+              {selectedDay.refeicoes.map((meal) => {
+                const summary = getMealSummary(meal)
+                return (
+                  <View key={meal.id} style={styles.mealCard}>
+                    <View style={styles.mealHeader}>
+                      <Text style={styles.mealTitle}>{meal.nome}</Text>
+                      <AppBadge label={meal.horario || "Horário livre"} variant="neutral" />
+                    </View>
+                    <Text style={styles.mealMeta}>
+                      Itens: {meal.itens.length} • {Math.round(summary.calorias)} kcal
+                    </Text>
+                    <Text style={styles.mealMeta}>
+                      Proteína {Math.round(summary.proteinas)} g • Carbo {Math.round(summary.carboidratos)} g
+                    </Text>
+                    {meal.observacoes ? <Text style={styles.mealMeta}>{meal.observacoes}</Text> : null}
+                  </View>
+                )
+              })}
+
               <AppButton
                 title="Iniciar dia alimentar"
+                description="Abrir check-in e começar a registrar"
+                icon={<Ionicons name="play-outline" size={18} color={colors.background} />}
                 onPress={handleStart}
                 loading={submittingId === "start"}
               />
             </>
           ) : (
             <>
+              <AppBadge label="Dia alimentar em andamento" variant="accent" />
+
               {currentCheckin.refeicoes.map((meal) => {
                 const draft = drafts[meal.dietaRefeicaoId]
                 if (!draft) return null
+                const summary = getMealSummary(meal.dietaRefeicao)
                 return (
-                  <View key={meal.id} style={styles.mealEditor}>
-                    <Text style={styles.mealTitle}>{meal.dietaRefeicao.nome}</Text>
+                  <View key={meal.id} style={styles.mealCard}>
+                    <View style={styles.mealHeader}>
+                      <Text style={styles.mealTitle}>{meal.dietaRefeicao.nome}</Text>
+                      <AppBadge
+                        label={draft.concluida ? "Concluída" : "Pendente"}
+                        variant={draft.concluida ? "success" : "warning"}
+                      />
+                    </View>
                     <Text style={styles.mealMeta}>
                       Horário: {meal.dietaRefeicao.horario || "Livre"}
                     </Text>
                     <Text style={styles.mealMeta}>
-                      Itens: {meal.dietaRefeicao.itens.length}
+                      Itens: {meal.dietaRefeicao.itens.length} • {Math.round(summary.calorias)} kcal
                     </Text>
-                    <AppButton
-                      title={draft.concluida ? "Concluída" : "Marcar como concluída"}
-                      compact
-                      variant={draft.concluida ? "primary" : "secondary"}
-                      onPress={() =>
-                        setDrafts((current) => ({
-                          ...current,
-                          [meal.dietaRefeicaoId]: {
-                            ...draft,
-                            concluida: !draft.concluida,
-                          },
-                        }))
-                      }
-                    />
+
+                    <View style={styles.inlineActions}>
+                      <AppButton
+                        title={draft.concluida ? "Marcar pendente" : "Marcar concluída"}
+                        compact
+                        variant={draft.concluida ? "secondary" : "primary"}
+                        onPress={() =>
+                          setDrafts((current) => ({
+                            ...current,
+                            [meal.dietaRefeicaoId]: {
+                              ...draft,
+                              concluida: !draft.concluida,
+                            },
+                          }))
+                        }
+                        style={styles.inlineButton}
+                      />
+                      <AppButton
+                        title="Salvar"
+                        compact
+                        onPress={() => {
+                          void handleSaveMeal(meal.dietaRefeicaoId)
+                        }}
+                        loading={submittingId === meal.dietaRefeicaoId}
+                        style={styles.inlineButton}
+                      />
+                    </View>
+
                     <AppInput
                       label="Observação da refeição"
                       value={draft.observacaoAluno}
@@ -305,17 +387,10 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
                       }
                       multiline
                     />
-                    <AppButton
-                      title="Salvar refeição"
-                      compact
-                      onPress={() => {
-                        void handleSaveMeal(meal.dietaRefeicaoId)
-                      }}
-                      loading={submittingId === meal.dietaRefeicaoId}
-                    />
                   </View>
                 )
               })}
+
               <AppInput
                 label="Observação final do dia"
                 value={dayNote}
@@ -324,6 +399,8 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
               />
               <AppButton
                 title="Finalizar dia alimentar"
+                description="Encerrar o registro do dia"
+                icon={<Ionicons name="checkmark-circle-outline" size={18} color={colors.background} />}
                 onPress={() => {
                   void handleFinalize()
                 }}
@@ -334,16 +411,22 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         </AppCard>
       ) : null}
 
-      <AppCard title="Histórico recente">
+      <AppCard title="Histórico recente" subtitle="Acompanhe aderência e status dos últimos dias">
         {checkins.length > 0 ? (
           checkins.slice(0, 6).map((checkin) => (
-            <View key={checkin.id} style={styles.historyItem}>
-              <Text style={styles.mealTitle}>{checkin.dietaDia.titulo}</Text>
-              <Text style={styles.mealMeta}>Status: {checkin.status}</Text>
+            <View key={checkin.id} style={styles.historyCard}>
+              <View style={styles.mealHeader}>
+                <Text style={styles.mealTitle}>{checkin.dietaDia.titulo}</Text>
+                <AppBadge
+                  label={checkin.status === "CONCLUIDO" ? "Concluído" : "Em andamento"}
+                  variant={checkin.status === "CONCLUIDO" ? "success" : "warning"}
+                />
+              </View>
               <Text style={styles.mealMeta}>
-                Refeições: {checkin.refeicoes.filter((item) => item.concluida).length}/
+                Refeições concluídas: {checkin.refeicoes.filter((item) => item.concluida).length}/
                 {checkin.refeicoes.length}
               </Text>
+              <Text style={styles.mealMeta}>{formatDateTime(checkin.iniciadoEm)}</Text>
             </View>
           ))
         ) : (
@@ -360,68 +443,70 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
   },
-  goalGrid: {
+  metricGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
+    marginBottom: spacing.md,
   },
-  goalCard: {
+  halfMetric: {
     width: "48%",
-    backgroundColor: colors.backgroundSoft,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
   },
-  goalLabel: {
+  heroHint: {
     color: colors.textMuted,
-    fontSize: 12,
-    textTransform: "uppercase",
+    lineHeight: 20,
   },
-  goalValue: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: "900",
-    marginTop: 8,
+  fullButton: {
+    width: "100%",
   },
-  chipWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-  },
-  mealPreview: {
+  mealCard: {
     backgroundColor: colors.backgroundSoft,
-    borderRadius: 18,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
+    padding: spacing.md,
+    marginTop: spacing.sm,
   },
-  mealEditor: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 14,
-    marginTop: 14,
+  mealHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: spacing.xs,
   },
   mealTitle: {
     color: colors.text,
     fontSize: 16,
-    fontWeight: "800",
-    marginBottom: 4,
+    fontWeight: "900",
+    lineHeight: 20,
+    flex: 1,
+    marginRight: spacing.sm,
   },
   mealMeta: {
     color: colors.textMuted,
     marginBottom: 6,
     lineHeight: 18,
   },
-  historyItem: {
-    marginBottom: 12,
+  inlineActions: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: spacing.xs,
+  },
+  inlineButton: {
+    width: "48%",
+  },
+  historyCard: {
+    backgroundColor: colors.backgroundSoft,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
   emptyText: {
     color: colors.textMuted,
+    lineHeight: 20,
   },
 })
