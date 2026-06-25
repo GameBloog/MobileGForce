@@ -7,16 +7,7 @@ import type {
 import { cleanPayload } from "../../shared/utils/format"
 
 export const alunoApi = {
-  getMe: async () => {
-    const alunos = await apiRequest<Aluno[]>("/alunos")
-    const meuAluno = alunos[0]
-
-    if (!meuAluno) {
-      throw new Error("Registro de aluno não encontrado para este usuário.")
-    }
-
-    return meuAluno
-  },
+  getMe: () => apiRequest<Aluno>("/alunos/me"),
   update: (alunoId: string, data: UpdateAlunoDTO) =>
     apiRequest<Aluno>(`/alunos/${alunoId}`, {
       method: "PUT",

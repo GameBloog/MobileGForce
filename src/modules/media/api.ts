@@ -1,5 +1,5 @@
 import { apiRequest } from "../../shared/api/client"
-import type { ArquivoAluno, FotoShape } from "../../shared/contracts/types"
+import type { FotoShape } from "../../shared/contracts/types"
 
 interface UploadPhotoInput {
   uri: string
@@ -31,6 +31,4 @@ export const mediaApi = {
     apiRequest<void>(`/fotos-shape/${id}`, {
       method: "DELETE",
     }),
-  listFiles: (alunoId: string) =>
-    apiRequest<ArquivoAluno[]>(`/arquivos-aluno/aluno/${alunoId}`),
 }

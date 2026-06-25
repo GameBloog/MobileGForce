@@ -5,8 +5,9 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "assetBundlePatterns": ["**/*"],
-    "entryPoint": "./index.js",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "plugins": [
       [
         "expo-secure-store",
@@ -21,7 +22,8 @@
           "cameraPermission": "Permita o acesso a camera para registrar suas fotos de shape.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-font"
     ],
     "android": {
       "package": "com.gforce.mobile",
@@ -33,6 +35,12 @@
       "config": {
         "usesNonExemptEncryption": false
       }
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "587ead80-8e57-47b7-9fc3-c913dbfc2209"
+      }
+    },
+    "owner": "gamebloog"
   }
 }

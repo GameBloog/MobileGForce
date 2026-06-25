@@ -54,39 +54,13 @@ export function LoginScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.select({ ios: "padding", android: undefined })}
+      behavior={Platform.select({ ios: "padding", android: "height" })}
       style={styles.container}
     >
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.hero}>
-          <View style={styles.heroGlowPrimary} />
-          <View style={styles.heroGlowSecondary} />
-          <AppBadge label="Aluno mobile" variant="accent" />
-          <Text style={styles.eyebrow}>G-Force Coach</Text>
-          <Text style={styles.title}>
-            Seu acompanhamento agora tem cara de produto também no celular.
-          </Text>
-          <Text style={styles.description}>
-            Faça login com a mesma conta do site para acessar treino, dieta, evolução
-            e mídia em uma experiência mais próxima do padrão do web.
-          </Text>
-
-          {highlights.map((item) => (
-            <View key={item.title} style={styles.highlightCard}>
-              <View style={styles.highlightIcon}>
-                <Ionicons name={item.icon} size={18} color={colors.primary} />
-              </View>
-              <View style={styles.highlightBody}>
-                <Text style={styles.highlightTitle}>{item.title}</Text>
-                <Text style={styles.highlightDescription}>{item.description}</Text>
-              </View>
-            </View>
-          ))}
-        </View>
-
         <AppCard
           tone="accent"
           eyebrow="Acesso"
@@ -125,6 +99,32 @@ export function LoginScreen() {
             disabled={!email.trim() || !password}
           />
         </AppCard>
+
+        <View style={styles.hero}>
+          <View style={styles.heroGlowPrimary} />
+          <View style={styles.heroGlowSecondary} />
+          <AppBadge label="Aluno mobile" variant="accent" />
+          <Text style={styles.eyebrow}>G-Force Coach</Text>
+          <Text style={styles.title}>
+            Seu acompanhamento agora tem cara de produto também no celular.
+          </Text>
+          <Text style={styles.description}>
+            Faça login com a mesma conta do site para acessar treino, dieta, evolução
+            e mídia em uma experiência mais próxima do padrão do web.
+          </Text>
+
+          {highlights.map((item) => (
+            <View key={item.title} style={styles.highlightCard}>
+              <View style={styles.highlightIcon}>
+                <Ionicons name={item.icon} size={18} color={colors.primary} />
+              </View>
+              <View style={styles.highlightBody}>
+                <Text style={styles.highlightTitle}>{item.title}</Text>
+                <Text style={styles.highlightDescription}>{item.description}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
@@ -136,6 +136,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
+    flexGrow: 1,
+    gap: spacing.md,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.xl,
     paddingBottom: spacing.xxl,
@@ -148,7 +150,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     backgroundColor: colors.surfaceAccent,
     padding: spacing.xl,
-    marginBottom: spacing.md,
+    marginTop: "auto",
   },
   heroGlowPrimary: {
     position: "absolute",

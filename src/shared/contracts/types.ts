@@ -2,6 +2,26 @@ export type UserRole = "ADMIN" | "PROFESSOR" | "ALUNO"
 export type SexoBiologico = "MASCULINO" | "FEMININO"
 export type CheckinStatus = "INICIADO" | "CONCLUIDO"
 export type ObjetivoDieta = "MANTER" | "PERDER" | "GANHAR"
+export type OrigemExercicio = "SISTEMA" | "EXTERNO" | "PROFESSOR"
+export type OrigemAlimento = "SISTEMA" | "EXTERNO" | "PROFESSOR"
+export type LegalDocumentType = "PRIVACY_POLICY" | "TERMS_OF_USE"
+export type DataSubjectRequestType =
+  | "EXPORT"
+  | "DELETE"
+  | "CORRECTION"
+  | "CONSENT_REVOKE"
+  | "OTHER"
+export type DataSubjectRequestStatus =
+  | "OPEN"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "REJECTED"
+  | "FAILED"
+export type OnboardingStatus =
+  | "NOT_STARTED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "DISMISSED"
 export type MetricaEvolucao =
   | "pesoKg"
   | "cinturaCm"
@@ -19,6 +39,7 @@ export interface User {
   nome: string
   email: string
   role: UserRole
+  requiresLegalAcceptance?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -31,6 +52,126 @@ export interface LoginDTO {
 export interface LoginResponse {
   token: string
   user: User
+}
+
+export interface LegalDocumentVersion {
+  id: string
+  documentType: LegalDocumentType
+  version: string
+  title: string
+  content: string
+  isCurrent: boolean
+  publishedAt: string
+  createdAt: string
+}
+
+export interface LegalDocumentsResponse {
+  controller: {
+    name: string
+    documentType: "CPF" | "CNPJ"
+    document: string
+    cnpj?: string
+    address: string
+    privacyContact: string
+  }
+  documents: LegalDocumentVersion[]
+  processingInventory: {
+    category: string
+    purpose: string
+    legalBasis: string
+  }[]
+}
+
+export interface AcceptedDocument {
+  documentType: LegalDocumentType
+  version: string
+}
+
+export interface LegalAcceptanceResponse {
+  accepted: boolean
+}
+
+export interface PrivacyPreferences {
+  id: string
+  userId: string
+  analyticsConsent: boolean
+  marketingConsent: boolean
+  emailConsent: boolean
+  whatsappConsent: boolean
+  documentVersion?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PrivacyPreferencesInput {
+  analyticsConsent?: boolean
+  marketingConsent?: boolean
+  emailConsent?: boolean
+  whatsappConsent?: boolean
+}
+
+export interface DataSubjectRequest {
+  id: string
+  userId: string
+  type: DataSubjectRequestType
+  status: DataSubjectRequestStatus
+  description?: string | null
+  response?: string | null
+  processedAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CreateDataSubjectRequestInput {
+  type: DataSubjectRequestType
+  description?: string
+}
+
+export interface PrivacyExportResponse {
+  user: unknown
+  privacyPreference?: PrivacyPreferences | null
+  dataSubjectRequests?: DataSubjectRequest[]
+  exportedAt?: string
+}
+
+export interface OnboardingState {
+  id: string
+  userId: string
+  role: UserRole
+  flowVersion: string
+  status: OnboardingStatus
+  currentStepKey?: string | null
+  completedChecklistItems: string[]
+  startedAt?: string | null
+  completedAt?: string | null
+  dismissedAt?: string | null
+  restartedAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OnboardingChecklistItem {
+  key: string
+  label: string
+  description: string
+  completed: boolean
+}
+
+export interface OnboardingResponse {
+  flow: {
+    role: UserRole
+    version: string
+    steps: string[]
+  }
+  state: OnboardingState
+  checklist: OnboardingChecklistItem[]
+  checklistCompleted: boolean
+  context: {
+    professorId?: string | null
+    firstAlunoId?: string | null
+    alunoId?: string | null
+  }
+  shouldStart: boolean
 }
 
 export interface Aluno {
@@ -137,6 +278,16 @@ export interface Exercicio {
   nome: string
   descricao?: string | null
   grupamentoMuscular: GrupamentoMuscular
+  executionGifUrl?: string | null
+  executionGifPublicId?: string | null
+  equipmentImageUrl?: string | null
+  equipmentImagePublicId?: string | null
+  origem: OrigemExercicio
+  externalId?: string | null
+  externalSource?: string | null
+  professorId?: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export interface TreinoDiaExercicio {
@@ -258,6 +409,7 @@ export interface DietaRefeicaoItem {
   proteinas: number
   carboidratos: number
   gorduras: number
+  fibras?: number | null
   observacoes?: string | null
 }
 
@@ -336,6 +488,31 @@ export interface UpdateDietaRefeicaoCheckinDTO {
   observacaoAluno?: string
 }
 
+export interface DietaRecomendacao {
+  alunoId: string
+  objetivo: ObjetivoDieta
+  origemHistoricoId?: string | null
+  percentualGordura?: number | null
+  massaMagraKg?: number | null
+  tmbKcal?: number | null
+  fatorAtividade?: number | null
+  caloriasManutencao?: number | null
+  caloriasMeta?: number | null
+  proteinasMetaG: number
+  carboidratosMetaG: number
+  gordurasMetaG: number
+  missingFields: string[]
+  dadosBase: {
+    pesoKg?: number | null
+    alturaCm?: number | null
+    idade?: number | null
+    cinturaCm?: number | null
+    quadrilCm?: number | null
+    pescocoCm?: number | null
+    sexoBiologico?: SexoBiologico | null
+  }
+}
+
 export interface FotoShape {
   id: string
   alunoId: string
@@ -343,19 +520,4 @@ export interface FotoShape {
   publicId: string
   descricao: string | null
   createdAt: string
-}
-
-export type TipoArquivo = "TREINO" | "DIETA"
-
-export interface ArquivoAluno {
-  id: string
-  alunoId: string
-  professorId: string
-  tipo: TipoArquivo
-  titulo: string
-  descricao: string | null
-  url: string
-  publicId: string
-  createdAt: string
-  updatedAt: string
 }

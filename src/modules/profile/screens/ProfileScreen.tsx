@@ -17,7 +17,7 @@ import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { AppProgressBar } from "../../../shared/components/AppProgressBar"
 import { StatusView } from "../../../shared/components/StatusView"
 import type { Aluno, SexoBiologico, UpdateAlunoDTO } from "../../../shared/contracts/types"
-import type { AppTab } from "../../../app/types"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 import { colors, spacing } from "../../../shared/theme/tokens"
 import {
   fromCommaSeparated,
@@ -27,6 +27,7 @@ import {
 
 interface ProfileScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
 interface ProfileFormState {
@@ -109,7 +110,19 @@ const getFirstName = (name?: string | null) => {
 const formatMetric = (value: string, suffix: string) =>
   value.trim() ? `${value.trim()} ${suffix}` : "-"
 
-export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
+const getMissingProfileActions = (form: ProfileFormState) => {
+  const actions = [
+    !form.telefone.trim() ? "telefone" : null,
+    !form.sexoBiologico ? "sexo biológico" : null,
+    !form.alturaCm.trim() ? "altura" : null,
+    !form.pesoKg.trim() ? "peso" : null,
+    !form.objetivosAtuais.trim() ? "objetivo atual" : null,
+    !form.alimentosDiario.trim() ? "alimentos preferidos" : null,
+  ].filter(Boolean)
+  return actions.slice(0, 3)
+}
+
+export function ProfileScreen({ onNavigate, onScroll }: ProfileScreenProps) {
   const [aluno, setAluno] = useState<Aluno | null>(null)
   const [form, setForm] = useState<ProfileFormState>(emptyForm)
   const [loading, setLoading] = useState(true)
@@ -157,6 +170,7 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
     const filled = fields.filter((value) => String(value).trim()).length
     return Math.round((filled / fields.length) * 100)
   }, [form])
+  const missingActions = useMemo(() => getMissingProfileActions(form), [form])
 
   const updateField = (field: keyof ProfileFormState, value: string) => {
     setForm((previous) => ({ ...previous, [field]: value }))
@@ -171,7 +185,7 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
 
     const payload: UpdateAlunoDTO = {}
 
-    if (form.telefone.trim()) payload.telefone = form.telefone.trim()
+    payload.telefone = form.telefone.trim()
     if (form.sexoBiologico) payload.sexoBiologico = form.sexoBiologico
     if (form.alturaCm) payload.alturaCm = parseOptionalNumber(form.alturaCm)
     if (form.pesoKg) payload.pesoKg = parseOptionalNumber(form.pesoKg)
@@ -179,30 +193,24 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
     if (form.cinturaCm) payload.cinturaCm = parseOptionalNumber(form.cinturaCm)
     if (form.quadrilCm) payload.quadrilCm = parseOptionalNumber(form.quadrilCm)
     if (form.pescocoCm) payload.pescocoCm = parseOptionalNumber(form.pescocoCm)
-    if (form.doresArticulares.trim()) {
-      payload.dores_articulares = form.doresArticulares.trim()
-    }
+    payload.dores_articulares = form.doresArticulares.trim()
     if (form.diasTreinoSemana) {
       payload.dias_treino_semana = parseOptionalNumber(form.diasTreinoSemana)
     }
-    if (form.frequenciaRefeicoes.trim()) {
-      payload.frequencia_horarios_refeicoes = form.frequenciaRefeicoes.trim()
-    }
-    if (form.objetivosAtuais.trim()) {
-      payload.objetivos_atuais = form.objetivosAtuais.trim()
-    }
+    payload.frequencia_horarios_refeicoes = form.frequenciaRefeicoes.trim()
+    payload.objetivos_atuais = form.objetivosAtuais.trim()
     if (form.tomaRemedio === "SIM") payload.toma_remedio = true
     if (form.tomaRemedio === "NAO") payload.toma_remedio = false
-    if (form.remediosUso.trim()) payload.remedios_uso = form.remediosUso.trim()
+    payload.remedios_uso = form.remediosUso.trim()
 
     const alimentosDiario = fromCommaSeparated(form.alimentosDiario)
-    if (alimentosDiario.length) payload.alimentos_quer_diario = alimentosDiario
+    payload.alimentos_quer_diario = alimentosDiario
     const alimentosNaoCome = fromCommaSeparated(form.alimentosNaoCome)
-    if (alimentosNaoCome.length) payload.alimentos_nao_comem = alimentosNaoCome
+    payload.alimentos_nao_comem = alimentosNaoCome
     const alergias = fromCommaSeparated(form.alergias)
-    if (alergias.length) payload.alergias_alimentares = alergias
+    payload.alergias_alimentares = alergias
     const suplementos = fromCommaSeparated(form.suplementos)
-    if (suplementos.length) payload.suplementos_consumidos = suplementos
+    payload.suplementos_consumidos = suplementos
 
     setSaving(true)
     try {
@@ -247,6 +255,8 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -296,6 +306,18 @@ export function ProfileScreen({ onNavigate }: ProfileScreenProps) {
             style={styles.fullMetric}
           />
         </View>
+      </AppCard>
+
+      <AppCard title="Próxima ação recomendada" subtitle="Use isso como guia para completar o cadastro">
+        {missingActions.length > 0 ? (
+          <Text style={styles.helperText}>
+            Complete {missingActions.join(", ")} para deixar seu acompanhamento mais preciso.
+          </Text>
+        ) : (
+          <Text style={styles.helperText}>
+            Seu perfil essencial está completo. Revise medidas e saúde quando houver mudanças.
+          </Text>
+        )}
       </AppCard>
 
       <AppCard title="Dados principais" subtitle="Informações centrais para o acompanhamento">
@@ -504,5 +526,10 @@ const styles = StyleSheet.create({
   },
   choiceButton: {
     width: "48%",
+  },
+  helperText: {
+    color: colors.textMuted,
+    fontSize: 14,
+    lineHeight: 20,
   },
 })
