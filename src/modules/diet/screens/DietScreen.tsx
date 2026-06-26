@@ -3,20 +3,24 @@ import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react
 import { Ionicons } from "@expo/vector-icons"
 import { alunoApi } from "../../aluno/api"
 import { dietApi } from "../api"
+import { completeOnboardingItemQuietly } from "../../onboarding/api"
 import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
+import { GuidedSessionSummary } from "../../../shared/components/GuidedSessionSummary"
 import { AppInput } from "../../../shared/components/AppInput"
 import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { AppProgressBar } from "../../../shared/components/AppProgressBar"
 import { StatusView } from "../../../shared/components/StatusView"
 import type { DietaCheckin, DietaRefeicao, PlanoDieta } from "../../../shared/contracts/types"
-import type { AppTab } from "../../../app/types"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 import { colors, radii, spacing } from "../../../shared/theme/tokens"
-import { formatDateTime, formatDayOfWeek, isNotFoundError } from "../../../shared/utils/format"
+import { formatDateTime, formatDayOfWeek } from "../../../shared/utils/format"
+import { buildGuidedSessionSummary } from "../../../shared/utils/guidedSession"
 
 interface DietScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
 interface MealDraft {
@@ -34,11 +38,20 @@ function buildDrafts(checkin: DietaCheckin) {
   }, {})
 }
 
-const getCompletion = (checkin: DietaCheckin | null) => {
+const getDraftCompletion = (
+  checkin: DietaCheckin | null,
+  drafts: Record<string, MealDraft>,
+) => {
   if (!checkin || checkin.refeicoes.length === 0) return 0
-  const done = checkin.refeicoes.filter((item) => item.concluida).length
+  const done = checkin.refeicoes.filter(
+    (item) => drafts[item.dietaRefeicaoId]?.concluida,
+  ).length
   return Math.round((done / checkin.refeicoes.length) * 100)
 }
+
+const isMealDirty = (meal: DietaCheckin["refeicoes"][number], draft: MealDraft) =>
+  meal.concluida !== draft.concluida ||
+  (meal.observacaoAluno || "") !== draft.observacaoAluno.trim()
 
 const getMealSummary = (meal: DietaRefeicao) => {
   return meal.itens.reduce(
@@ -53,7 +66,7 @@ const getMealSummary = (meal: DietaRefeicao) => {
   )
 }
 
-export function DietScreen({ onNavigate }: DietScreenProps) {
+export function DietScreen({ onNavigate, onScroll }: DietScreenProps) {
   const [plano, setPlano] = useState<PlanoDieta | null>(null)
   const [checkins, setCheckins] = useState<DietaCheckin[]>([])
   const [selectedDayId, setSelectedDayId] = useState("")
@@ -75,9 +88,7 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     try {
       const aluno = await alunoApi.getMe()
       const [planoAtivo, latestCheckins] = await Promise.all([
-        dietApi.getPlanoAtivo(aluno.id).catch((requestError) =>
-          isNotFoundError(requestError) ? null : Promise.reject(requestError),
-        ),
+        dietApi.getPlanoAtivo(aluno.id),
         dietApi.listCheckins(aluno.id, 20),
       ])
 
@@ -116,9 +127,37 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     return plano?.dias.find((dia) => dia.id === selectedDayId) || null
   }, [currentCheckin, plano, selectedDayId])
 
-  const completion = useMemo(() => getCompletion(currentCheckin), [currentCheckin])
-  const completedMeals = currentCheckin?.refeicoes.filter((item) => item.concluida).length || 0
+  const completion = useMemo(
+    () => getDraftCompletion(currentCheckin, drafts),
+    [currentCheckin, drafts],
+  )
+  const completedMeals =
+    currentCheckin?.refeicoes.filter((item) => drafts[item.dietaRefeicaoId]?.concluida)
+      .length || 0
   const totalMeals = currentCheckin?.refeicoes.length || selectedDay?.refeicoes.length || 0
+
+  const guidedSummary = useMemo(() => {
+    if (!currentCheckin) return null
+
+    return buildGuidedSessionSummary({
+      sessionKind: "diet",
+      title: currentCheckin.dietaDia.titulo,
+      itemSingularLabel: "refeição",
+      itemPluralLabel: "refeições",
+      saveFirstLabel: "Salvar alterações",
+      continueLabel: "Continuar dieta",
+      finalizeLabel: "Finalizar dia alimentar",
+      items: currentCheckin.refeicoes.map((meal) => {
+        const draft = drafts[meal.dietaRefeicaoId]
+        return {
+          id: meal.dietaRefeicaoId,
+          label: meal.dietaRefeicao.nome,
+          isComplete: Boolean(draft?.concluida),
+          isDirty: draft ? isMealDirty(meal, draft) : false,
+        }
+      }),
+    })
+  }, [currentCheckin, drafts])
 
   const handleStart = async () => {
     if (!selectedDayId) {
@@ -151,6 +190,12 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         concluida: draft.concluida,
         observacaoAluno: draft.observacaoAluno.trim() || undefined,
       })
+      if (draft.concluida) {
+        void completeOnboardingItemQuietly("REGISTER_FIRST_MEAL")
+      }
+      if (draft.observacaoAluno.trim()) {
+        void completeOnboardingItemQuietly("SEND_FIRST_FEEDBACK")
+      }
       await load()
     } catch (saveError) {
       Alert.alert(
@@ -167,6 +212,9 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     setSubmittingId("finalize")
     try {
       await dietApi.finalizeCheckin(currentCheckin.id, dayNote.trim() || undefined)
+      if (dayNote.trim()) {
+        void completeOnboardingItemQuietly("SEND_FIRST_FEEDBACK")
+      }
       await load()
     } catch (finalizeError) {
       Alert.alert(
@@ -176,6 +224,30 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     } finally {
       setSubmittingId("")
     }
+  }
+
+  const handleGuidedDietAction = () => {
+    if (!guidedSummary) return
+
+    if (guidedSummary.primaryAction.kind === "ready_to_finalize") {
+      void handleFinalize()
+      return
+    }
+
+    if (guidedSummary.primaryAction.kind === "save_first") {
+      Alert.alert(
+        "Salve as alterações",
+        "Use os botões Salvar nas refeições alteradas antes de finalizar o dia alimentar.",
+      )
+      return
+    }
+
+    Alert.alert(
+      "Próxima refeição",
+      guidedSummary.nextPendingLabel
+        ? `Continue em: ${guidedSummary.nextPendingLabel}.`
+        : "Continue pelas refeições pendentes.",
+    )
   }
 
   if (loading && !plano && !currentCheckin) {
@@ -216,6 +288,8 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -274,8 +348,20 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         )}
       </AppCard>
 
+      {guidedSummary ? (
+        <GuidedSessionSummary
+          summary={guidedSummary}
+          pendingLabel="pendentes"
+          unsavedLabel="não salvas"
+          completedLabel="refeições concluídas"
+          nextPendingFallback="Sem refeições pendentes"
+          onPrimaryAction={handleGuidedDietAction}
+          primaryActionLoading={submittingId === "finalize"}
+        />
+      ) : null}
+
       <AppCard title="Escolha do dia" subtitle="Use o dia em foco para reduzir atrito no check-in">
-        {plano.dias.map((dia) => (
+        {[...plano.dias].sort((a, b) => a.ordem - b.ordem).map((dia) => (
           <AppButton
             key={dia.id}
             title={dia.titulo}
@@ -295,10 +381,11 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
         >
           {!currentCheckin ? (
             <>
-              {selectedDay.refeicoes.map((meal) => {
+              {[...selectedDay.refeicoes].sort((a, b) => a.ordem - b.ordem).map((meal) => {
                 const summary = getMealSummary(meal)
                 return (
                   <View key={meal.id} style={styles.mealCard}>
+                    <Text style={styles.timelineDot}>●</Text>
                     <View style={styles.mealHeader}>
                       <Text style={styles.mealTitle}>{meal.nome}</Text>
                       <AppBadge label={meal.horario || "Horário livre"} variant="neutral" />
@@ -309,6 +396,18 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
                     <Text style={styles.mealMeta}>
                       Proteína {Math.round(summary.proteinas)} g • Carbo {Math.round(summary.carboidratos)} g
                     </Text>
+                    <Text style={styles.mealMeta}>
+                      Gordura {Math.round(summary.gorduras)} g • {meal.itens.length} item(ns)
+                    </Text>
+                    {meal.itens.length > 0 ? (
+                      <View style={styles.itemList}>
+                        {meal.itens.map((item) => (
+                          <Text key={item.id} style={styles.itemText}>
+                            {item.quantidadeGramas} g • {Math.round(item.calorias)} kcal
+                          </Text>
+                        ))}
+                      </View>
+                    ) : null}
                     {meal.observacoes ? <Text style={styles.mealMeta}>{meal.observacoes}</Text> : null}
                   </View>
                 )
@@ -330,14 +429,19 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
                 const draft = drafts[meal.dietaRefeicaoId]
                 if (!draft) return null
                 const summary = getMealSummary(meal.dietaRefeicao)
+                const dirty = isMealDirty(meal, draft)
                 return (
                   <View key={meal.id} style={styles.mealCard}>
+                    <Text style={styles.timelineDot}>●</Text>
                     <View style={styles.mealHeader}>
                       <Text style={styles.mealTitle}>{meal.dietaRefeicao.nome}</Text>
-                      <AppBadge
-                        label={draft.concluida ? "Concluída" : "Pendente"}
-                        variant={draft.concluida ? "success" : "warning"}
-                      />
+                      <View style={styles.badgeStack}>
+                        <AppBadge
+                          label={draft.concluida ? "Concluída" : "Pendente"}
+                          variant={draft.concluida ? "success" : "warning"}
+                        />
+                        {dirty ? <AppBadge label="Não salvo" variant="danger" /> : null}
+                      </View>
                     </View>
                     <Text style={styles.mealMeta}>
                       Horário: {meal.dietaRefeicao.horario || "Livre"}
@@ -345,6 +449,18 @@ export function DietScreen({ onNavigate }: DietScreenProps) {
                     <Text style={styles.mealMeta}>
                       Itens: {meal.dietaRefeicao.itens.length} • {Math.round(summary.calorias)} kcal
                     </Text>
+                    <Text style={styles.mealMeta}>
+                      Proteína {Math.round(summary.proteinas)} g • Carbo {Math.round(summary.carboidratos)} g • Gordura {Math.round(summary.gorduras)} g
+                    </Text>
+                    {meal.dietaRefeicao.itens.length > 0 ? (
+                      <View style={styles.itemList}>
+                        {meal.dietaRefeicao.itens.map((item) => (
+                          <Text key={item.id} style={styles.itemText}>
+                            {item.quantidadeGramas} g • {Math.round(item.calorias)} kcal
+                          </Text>
+                        ))}
+                      </View>
+                    ) : null}
 
                     <View style={styles.inlineActions}>
                       <AppButton
@@ -470,6 +586,11 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginTop: spacing.sm,
   },
+  timelineDot: {
+    color: colors.accent,
+    fontSize: 16,
+    marginBottom: spacing.xs,
+  },
   mealHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -487,6 +608,20 @@ const styles = StyleSheet.create({
   mealMeta: {
     color: colors.textMuted,
     marginBottom: 6,
+    lineHeight: 18,
+  },
+  badgeStack: {
+    alignItems: "flex-end",
+  },
+  itemList: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    marginTop: spacing.xs,
+    paddingTop: spacing.xs,
+  },
+  itemText: {
+    color: colors.textMuted,
+    fontSize: 12,
     lineHeight: 18,
   },
   inlineActions: {

@@ -8,10 +8,25 @@ interface RequestOptions {
   method?: HttpMethod
   body?: unknown
   query?: Record<string, QueryValue>
+  skipUnauthorizedHandler?: boolean
+  allowNotFound?: boolean
 }
 
 let sessionToken: string | null = null
-let unauthorizedHandler: (() => void | Promise<void>) | null = null
+let unauthorizedHandler: (() => boolean | Promise<boolean>) | null = null
+let legalPendingHandler: (() => void | Promise<void>) | null = null
+
+export class ApiStatusError extends Error {
+  status: number
+  payload: unknown
+
+  constructor(status: number, payload: unknown) {
+    super(getErrorMessage(status, payload))
+    this.name = "ApiStatusError"
+    this.status = status
+    this.payload = payload
+  }
+}
 
 type LegacyManifest = {
   debuggerHost?: string
@@ -143,10 +158,18 @@ export const setSessionToken = (token: string | null) => {
   sessionToken = token
 }
 
+export const getSessionToken = () => sessionToken
+
 export const setUnauthorizedHandler = (
-  handler: (() => void | Promise<void>) | null,
+  handler: (() => boolean | Promise<boolean>) | null,
 ) => {
   unauthorizedHandler = handler
+}
+
+export const setLegalPendingHandler = (
+  handler: (() => void | Promise<void>) | null,
+) => {
+  legalPendingHandler = handler
 }
 
 export async function apiRequest<T>(
@@ -161,6 +184,7 @@ export async function apiRequest<T>(
   try {
     response = await fetch(url, {
       method: options.method || "GET",
+      credentials: "include",
       headers: getHeaders(options.body),
       body:
         options.body === undefined
@@ -196,10 +220,29 @@ export async function apiRequest<T>(
   const payload = parseResponsePayload(text)
 
   if (!response.ok) {
-    if (response.status === 401 && unauthorizedHandler) {
-      await unauthorizedHandler()
+    if (response.status === 404 && options.allowNotFound) {
+      return null as T
     }
-    throw new Error(getErrorMessage(response.status, payload))
+
+    if (response.status === 451 && legalPendingHandler) {
+      await legalPendingHandler()
+    }
+
+    if (
+      response.status === 401 &&
+      unauthorizedHandler &&
+      !options.skipUnauthorizedHandler
+    ) {
+      const sessionRecovered = await unauthorizedHandler()
+      if (sessionRecovered) {
+        return apiRequest<T>(path, {
+          ...options,
+          skipUnauthorizedHandler: true,
+        })
+      }
+    }
+
+    throw new ApiStatusError(response.status, payload)
   }
 
   return payload as T

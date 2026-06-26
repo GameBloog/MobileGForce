@@ -1,9 +1,10 @@
-.expo
-.expo-shared
-node_modules
-dist
-.env
-.env.local
+.expo/
+.expo-shared/
+node_modules/
+dist/
+build/
+.env*
+*.log
 credentials.json
 google-service-account*.json
 *.jks
@@ -14,3 +15,9 @@ google-service-account*.json
 *.apk
 *.aab
 *.ipa
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/

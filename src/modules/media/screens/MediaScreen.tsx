@@ -2,7 +2,6 @@ import { useEffect, useState } from "react"
 import {
   Alert,
   Image,
-  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,24 +12,26 @@ import { Ionicons } from "@expo/vector-icons"
 import * as ImagePicker from "expo-image-picker"
 import { alunoApi } from "../../aluno/api"
 import { mediaApi } from "../api"
-import { AppBadge } from "../../../shared/components/AppBadge"
+import { completeOnboardingItemQuietly } from "../../onboarding/api"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
 import { AppInput } from "../../../shared/components/AppInput"
 import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { StatusView } from "../../../shared/components/StatusView"
-import type { ArquivoAluno, FotoShape } from "../../../shared/contracts/types"
-import type { AppTab } from "../../../app/types"
+import type { FotoShape } from "../../../shared/contracts/types"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 import { colors, radii, spacing } from "../../../shared/theme/tokens"
 import { formatDateTime } from "../../../shared/utils/format"
 
 interface MediaScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
-export function MediaScreen({ onNavigate }: MediaScreenProps) {
+const MAX_IMAGE_SIZE_BYTES = 8 * 1024 * 1024
+
+export function MediaScreen({ onNavigate, onScroll }: MediaScreenProps) {
   const [photos, setPhotos] = useState<FotoShape[]>([])
-  const [files, setFiles] = useState<ArquivoAluno[]>([])
   const [description, setDescription] = useState("")
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -46,12 +47,8 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
 
     try {
       const aluno = await alunoApi.getMe()
-      const [latestPhotos, latestFiles] = await Promise.all([
-        mediaApi.listPhotos(aluno.id),
-        mediaApi.listFiles(aluno.id),
-      ])
+      const latestPhotos = await mediaApi.listPhotos(aluno.id)
       setPhotos(latestPhotos)
-      setFiles(latestFiles)
       setError("")
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Erro ao carregar mídias")
@@ -66,14 +63,25 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
   }, [])
 
   const uploadFromAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    const mimeType = asset.mimeType || "image/jpeg"
+    if (!mimeType.startsWith("image/")) {
+      Alert.alert("Arquivo inválido", "Envie apenas imagens para fotos de shape.")
+      return
+    }
+    if (asset.fileSize && asset.fileSize > MAX_IMAGE_SIZE_BYTES) {
+      Alert.alert("Imagem muito grande", "Envie uma imagem de até 8 MB.")
+      return
+    }
+
     setUploading(true)
     try {
       await mediaApi.uploadPhoto({
         uri: asset.uri,
         fileName: asset.fileName || asset.uri.split("/").pop() || "shape.jpg",
-        mimeType: asset.mimeType || "image/jpeg",
+        mimeType,
         description: description.trim() || undefined,
       })
+      void completeOnboardingItemQuietly("SEND_FIRST_PHOTO")
       setDescription("")
       await load()
     } catch (uploadError) {
@@ -147,20 +155,20 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
     ])
   }
 
-  if (loading && photos.length === 0 && files.length === 0) {
+  if (loading && photos.length === 0) {
     return (
       <StatusView
         loading
-        title="Carregando mídias"
-        description="Buscando suas fotos de shape e os arquivos enviados pelo professor."
+        title="Carregando fotos"
+        description="Buscando suas fotos de shape."
       />
     )
   }
 
-  if (error && photos.length === 0 && files.length === 0) {
+  if (error && photos.length === 0) {
     return (
       <StatusView
-        title="Não foi possível carregar a mídia"
+        title="Não foi possível carregar as fotos"
         description={error}
         actionLabel="Tentar novamente"
         onAction={() => {
@@ -174,6 +182,8 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -186,9 +196,9 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
     >
       <AppCard
         tone="accent"
-        eyebrow="Mídia"
-        title="Seu acervo de acompanhamento"
-        subtitle="Fotos de shape e arquivos do professor ficam centralizados aqui."
+        eyebrow="Fotos"
+        title="Seu acervo de shape"
+        subtitle="Registre sua evolução visual com câmera ou galeria."
       >
         <View style={styles.metricGrid}>
           <AppMetricCard
@@ -196,19 +206,15 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
             value={String(photos.length)}
             helper="Registros enviados por você"
             tone="accent"
-            style={styles.halfMetric}
-          />
-          <AppMetricCard
-            label="Arquivos"
-            value={String(files.length)}
-            helper="Materiais recebidos"
-            tone="accent"
-            style={styles.halfMetric}
+            style={styles.fullMetric}
           />
         </View>
       </AppCard>
 
       <AppCard title="Enviar nova foto" subtitle="Escolha a origem e descreva o contexto do registro">
+        {uploading ? (
+          <Text style={styles.uploadHint}>Enviando foto. Mantenha o app aberto até concluir.</Text>
+        ) : null}
         <AppInput
           label="Descrição da próxima foto"
           value={description}
@@ -264,34 +270,6 @@ export function MediaScreen({ onNavigate }: MediaScreenProps) {
         )}
       </AppCard>
 
-      <AppCard title="Arquivos recebidos" subtitle="Treinos e dietas enviados no site aparecem aqui">
-        {files.length > 0 ? (
-          files.map((file) => (
-            <View key={file.id} style={styles.fileCard}>
-              <AppBadge
-                label={file.tipo === "TREINO" ? "Treino" : "Dieta"}
-                variant={file.tipo === "TREINO" ? "accent" : "warning"}
-              />
-              <Text style={styles.fileTitle}>{file.titulo}</Text>
-              <Text style={styles.fileMeta}>{formatDateTime(file.createdAt)}</Text>
-              <Text style={styles.fileMeta}>{file.descricao || "Sem descrição"}</Text>
-              <AppButton
-                title="Abrir arquivo"
-                description="Abrir link externo"
-                compact
-                variant="secondary"
-                icon={<Ionicons name="open-outline" size={16} color={colors.textSoft} />}
-                onPress={() => {
-                  void Linking.openURL(file.url)
-                }}
-              />
-            </View>
-          ))
-        ) : (
-          <Text style={styles.emptyText}>Nenhum arquivo disponível até o momento.</Text>
-        )}
-      </AppCard>
-
       <AppButton
         title="Voltar ao dashboard"
         variant="ghost"
@@ -315,8 +293,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
   },
-  halfMetric: {
-    width: "48%",
+  fullMetric: {
+    width: "100%",
   },
   actionRow: {
     flexDirection: "row",
@@ -358,28 +336,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  fileCard: {
-    backgroundColor: colors.backgroundSoft,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  fileTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: "900",
-    marginTop: spacing.sm,
-    marginBottom: 6,
-  },
-  fileMeta: {
-    color: colors.textMuted,
-    marginBottom: 6,
-    lineHeight: 18,
-  },
   emptyText: {
     color: colors.textMuted,
     lineHeight: 20,
+  },
+  uploadHint: {
+    color: colors.textSoft,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: spacing.sm,
   },
 })

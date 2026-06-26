@@ -4,12 +4,19 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
 import * as SecureStore from "expo-secure-store"
 import { authApi } from "../modules/auth/api"
-import { setSessionToken, setUnauthorizedHandler } from "../shared/api/client"
+import {
+  ApiStatusError,
+  getSessionToken,
+  setLegalPendingHandler,
+  setSessionToken,
+  setUnauthorizedHandler,
+} from "../shared/api/client"
 import type { LoginDTO, User } from "../shared/contracts/types"
 
 interface AuthContextValue {
@@ -17,6 +24,7 @@ interface AuthContextValue {
   token: string | null
   isLoading: boolean
   bootError: string | null
+  legalPending: boolean
   login: (data: LoginDTO) => Promise<void>
   logout: () => Promise<void>
   retryBoot: () => void
@@ -42,52 +50,94 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
+  const [legalPending, setLegalPending] = useState(false)
+  const refreshPromiseRef = useRef<Promise<boolean> | null>(null)
 
-  const logout = useCallback(async () => {
+  const clearLocalSession = useCallback(async () => {
     setSessionToken(null)
     setToken(null)
     setUser(null)
     setBootError(null)
+    setLegalPending(false)
     await clearPersistedSession()
+  }, [])
+
+  const logout = useCallback(async () => {
+    await authApi.logout().catch(() => {})
+    await clearLocalSession()
+  }, [clearLocalSession])
+
+  const applySession = useCallback(async (sessionToken: string, sessionUser: User) => {
+    setSessionToken(sessionToken)
+    setToken(sessionToken)
+    setUser(sessionUser)
+    setLegalPending(Boolean(sessionUser.requiresLegalAcceptance))
+    await persistSession(sessionToken, sessionUser)
   }, [])
 
   const login = useCallback(async (data: LoginDTO) => {
     const response = await authApi.login(data)
-    setSessionToken(response.token)
-    setToken(response.token)
-    setUser(response.user)
-    await persistSession(response.token, response.user)
-  }, [])
+    await applySession(response.token, response.user)
+  }, [applySession])
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      void logout()
+    setUnauthorizedHandler(async () => {
+      if (!refreshPromiseRef.current) {
+        refreshPromiseRef.current = (async () => {
+          try {
+            setSessionToken(null)
+            const response = await authApi.refresh()
+            await applySession(response.token, response.user)
+            return true
+          } catch {
+            await clearLocalSession()
+            return false
+          } finally {
+            refreshPromiseRef.current = null
+          }
+        })()
+      }
+
+      return refreshPromiseRef.current
     })
 
     return () => {
       setUnauthorizedHandler(null)
     }
-  }, [logout])
+  }, [applySession, clearLocalSession])
+
+  useEffect(() => {
+    setLegalPendingHandler(() => {
+      setLegalPending(true)
+    })
+
+    return () => {
+      setLegalPendingHandler(null)
+    }
+  }, [])
 
   const runRestore = useCallback(async () => {
     setIsLoading(true)
     setBootError(null)
+    setLegalPending(false)
 
     try {
       const storedToken = await SecureStore.getItemAsync(TOKEN_KEY)
       const storedUser = await SecureStore.getItemAsync(USER_KEY)
 
       if (!storedToken || !storedUser) {
+        await clearLocalSession()
         return
       }
 
       setSessionToken(storedToken)
       const me = await authApi.me()
-      setToken(storedToken)
-      setUser(me)
-      await persistSession(storedToken, me)
+      await applySession(getSessionToken() || storedToken, me)
     } catch (error) {
-      await logout()
+      await clearLocalSession()
+      if (error instanceof ApiStatusError && error.status === 401) {
+        return
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -96,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false)
     }
-  }, [logout])
+  }, [applySession, clearLocalSession])
 
   useEffect(() => {
     void runRestore()
@@ -118,11 +168,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       token,
       isLoading,
       bootError,
+      legalPending,
       login,
       logout,
       retryBoot,
     }),
-    [user, token, isLoading, bootError, login, logout, retryBoot],
+    [user, token, isLoading, bootError, legalPending, login, logout, retryBoot],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

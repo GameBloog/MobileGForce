@@ -7,7 +7,9 @@ import type {
 
 export const dietApi = {
   getPlanoAtivo: (alunoId: string) =>
-    apiRequest<PlanoDieta>(`/dietas/aluno/${alunoId}/ativo`),
+    apiRequest<PlanoDieta | null>(`/dietas/aluno/${alunoId}/ativo`, {
+      allowNotFound: true,
+    }),
   listCheckins: (alunoId: string, limit = 20) =>
     apiRequest<DietaCheckin[]>(`/dietas/aluno/${alunoId}/checkins`, {
       query: { limit },

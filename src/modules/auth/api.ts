@@ -9,6 +9,17 @@ export const authApi = {
         ...data,
         email: data.email.toLowerCase().trim(),
       },
+      skipUnauthorizedHandler: true,
+    }),
+  refresh: () =>
+    apiRequest<LoginResponse>("/auth/refresh", {
+      method: "POST",
+      skipUnauthorizedHandler: true,
+    }),
+  logout: () =>
+    apiRequest<void>("/auth/logout", {
+      method: "POST",
+      skipUnauthorizedHandler: true,
     }),
   me: () => apiRequest<User>("/auth/me"),
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
 import { alunoApi } from "../../aluno/api"
 import { progressApi } from "../api"
@@ -10,7 +10,7 @@ import type {
   HistoricoEvolucao,
   MetricaEvolucao,
 } from "../../../shared/contracts/types"
-import type { AppTab } from "../../../app/types"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 import { colors, radii, spacing } from "../../../shared/theme/tokens"
 import {
   formatDate,
@@ -20,6 +20,7 @@ import {
 
 interface ProgressScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
 const metrics: MetricaEvolucao[] = [
@@ -29,7 +30,13 @@ const metrics: MetricaEvolucao[] = [
   "cinturaCm",
   "quadrilCm",
   "pescocoCm",
+  "bracoEsquerdoCm",
+  "bracoDireitoCm",
+  "pernaEsquerdaCm",
+  "pernaDireitaCm",
 ]
+
+const limits = [10, 30, 90]
 
 const formatDeltaValue = (metric: MetricaEvolucao, delta: number | null) => {
   if (delta === null) return "-"
@@ -43,14 +50,15 @@ const formatDeltaValue = (metric: MetricaEvolucao, delta: number | null) => {
   return `${prefix}${delta.toFixed(1)} cm`
 }
 
-export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
+export function ProgressScreen({ onNavigate, onScroll }: ProgressScreenProps) {
   const [history, setHistory] = useState<HistoricoEvolucao[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState("")
   const [selectedMetric, setSelectedMetric] = useState<MetricaEvolucao>("pesoKg")
+  const [limit, setLimit] = useState(30)
 
-  const load = async (mode: "initial" | "refresh" = "initial") => {
+  const load = useCallback(async (mode: "initial" | "refresh" = "initial") => {
     if (mode === "initial") {
       setLoading(true)
     } else {
@@ -59,7 +67,7 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
 
     try {
       const aluno = await alunoApi.getMe()
-      const response = await progressApi.listHistory(aluno.id, 30)
+      const response = await progressApi.listHistory(aluno.id, limit)
       setHistory(response)
       setError("")
     } catch (loadError) {
@@ -68,11 +76,11 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
       setLoading(false)
       setRefreshing(false)
     }
-  }
+  }, [limit])
 
   useEffect(() => {
     void load()
-  }, [])
+  }, [load])
 
   const filteredHistory = useMemo(
     () =>
@@ -80,6 +88,17 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
         (item) => item[selectedMetric] !== null && item[selectedMetric] !== undefined,
       ),
     [history, selectedMetric],
+  )
+
+  const metricAvailability = useMemo(
+    () =>
+      metrics.reduce<Record<MetricaEvolucao, boolean>>((acc, metric) => {
+        acc[metric] = history.some(
+          (item) => item[metric] !== null && item[metric] !== undefined,
+        )
+        return acc
+      }, {} as Record<MetricaEvolucao, boolean>),
+    [history],
   )
 
   const latest = filteredHistory[0]
@@ -104,13 +123,14 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
     const numericValues = points.map((point) => point.value)
     const min = numericValues.length ? Math.min(...numericValues) : 0
     const max = numericValues.length ? Math.max(...numericValues) : 0
+    const spread = max - min
+    const paddedMin = spread === 0 ? min - 1 : min - spread * 0.15
+    const paddedMax = spread === 0 ? max + 1 : max + spread * 0.15
+    const paddedSpread = paddedMax - paddedMin
 
     return points.map((point) => ({
       ...point,
-      height:
-        max === min
-          ? 56
-          : 28 + ((point.value - min) / (max - min)) * 64,
+      height: 28 + ((point.value - paddedMin) / paddedSpread) * 64,
     }))
   }, [filteredHistory, selectedMetric])
 
@@ -152,6 +172,8 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -175,7 +197,24 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
                 title={getMetricLabel(metric)}
                 compact
                 variant={selectedMetric === metric ? "primary" : "secondary"}
+                disabled={!metricAvailability[metric]}
                 onPress={() => setSelectedMetric(metric)}
+                style={styles.metricChipButton}
+              />
+            </View>
+          ))}
+        </View>
+      </AppCard>
+
+      <AppCard title="Período" subtitle="Controle quantos registros entram na leitura">
+        <View style={styles.metricChipWrap}>
+          {limits.map((item) => (
+            <View key={item} style={styles.metricChip}>
+              <AppButton
+                title={`${item} registros`}
+                compact
+                variant={limit === item ? "primary" : "secondary"}
+                onPress={() => setLimit(item)}
                 style={styles.metricChipButton}
               />
             </View>
@@ -215,20 +254,33 @@ export function ProgressScreen({ onNavigate }: ProgressScreenProps) {
 
       <AppCard title="Tendência recente" subtitle="Os últimos registros da métrica em foco">
         {chartData.length > 0 ? (
-          <View style={styles.chartWrap}>
-            {chartData.map((point) => (
-              <View key={point.id} style={styles.chartColumn}>
-                <Text style={styles.chartValue}>
-                  {Number.isInteger(point.value) ? point.value : point.value.toFixed(1)}
-                </Text>
-                <View style={[styles.chartBar, { height: point.height }]} />
-                <Text style={styles.chartLabel}>{point.label}</Text>
-              </View>
-            ))}
-          </View>
+          <>
+            <Text style={styles.accessibleSummary}>
+              Série de {getMetricLabel(selectedMetric)} com {chartData.length} ponto(s), de{" "}
+              {formatMetricValue(selectedMetric, chartData[0]?.value)} até{" "}
+              {formatMetricValue(selectedMetric, chartData[chartData.length - 1]?.value)}.
+            </Text>
+            <View style={styles.chartWrap}>
+              {chartData.map((point) => (
+                <View key={point.id} style={styles.chartColumn}>
+                  <Text style={styles.chartValue}>
+                    {Number.isInteger(point.value) ? point.value : point.value.toFixed(1)}
+                  </Text>
+                  <View style={[styles.chartBar, { height: point.height }]} />
+                  <Text style={styles.chartLabel}>{point.label}</Text>
+                </View>
+              ))}
+            </View>
+          </>
         ) : (
           <Text style={styles.emptyText}>Não há pontos suficientes para mostrar tendência.</Text>
         )}
+      </AppCard>
+
+      <AppCard title="Somente leitura" subtitle="Registros de evolução são lançados pelo professor ou admin">
+        <Text style={styles.emptyText}>
+          O aluno acompanha tendência, variação e observações, mas não cria, edita ou exclui avaliações pelo app.
+        </Text>
       </AppCard>
 
       <AppCard title="Histórico completo" subtitle="Do registro mais recente ao mais antigo">
@@ -289,6 +341,12 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     justifyContent: "space-between",
     paddingTop: spacing.md,
+  },
+  accessibleSummary: {
+    color: colors.textMuted,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: spacing.sm,
   },
   chartColumn: {
     flex: 1,

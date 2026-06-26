@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useState } from "react"
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { alunoApi } from "../../aluno/api"
 import { trainingApi } from "../api"
+import { completeOnboardingItemQuietly } from "../../onboarding/api"
 import { AppBadge } from "../../../shared/components/AppBadge"
 import { AppButton } from "../../../shared/components/AppButton"
 import { AppCard } from "../../../shared/components/AppCard"
+import { GuidedSessionSummary } from "../../../shared/components/GuidedSessionSummary"
 import { AppInput } from "../../../shared/components/AppInput"
 import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { AppProgressBar } from "../../../shared/components/AppProgressBar"
@@ -16,18 +25,20 @@ import type {
   TimelineEventoTreino,
   TreinoCheckin,
 } from "../../../shared/contracts/types"
-import type { AppTab } from "../../../app/types"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 import { colors, radii, spacing } from "../../../shared/theme/tokens"
 import {
   formatDate,
   formatDateTime,
   formatDayOfWeek,
-  isNotFoundError,
   parseOptionalNumber,
 } from "../../../shared/utils/format"
+import { buildGuidedSessionSummary } from "../../../shared/utils/guidedSession"
+import { openExternalUrl } from "../../../shared/utils/openExternalUrl"
 
 interface TrainingScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
 interface ExerciseDraft {
@@ -52,11 +63,31 @@ function buildDrafts(checkin: TreinoCheckin) {
   }, {})
 }
 
-const getCompletion = (checkin: TreinoCheckin | null) => {
+const getDraftCompletion = (
+  checkin: TreinoCheckin | null,
+  drafts: Record<string, ExerciseDraft>,
+) => {
   if (!checkin || checkin.exercicios.length === 0) return 0
-  const done = checkin.exercicios.filter((exercise) => exercise.concluido).length
+  const done = checkin.exercicios.filter(
+    (exercise) => drafts[exercise.treinoDiaExercicioId]?.concluido,
+  ).length
   return Math.round((done / checkin.exercicios.length) * 100)
 }
+
+const isDraftDirty = (
+  exercise: TreinoCheckin["exercicios"][number],
+  draft: ExerciseDraft,
+) =>
+  exercise.concluido !== draft.concluido ||
+  String(exercise.cargaReal ?? "") !== draft.cargaReal.trim() ||
+  (exercise.repeticoesReal || "") !== draft.repeticoesReal.trim() ||
+  (exercise.comentarioAluno || "") !== draft.comentarioAluno.trim()
+
+const exerciseMediaUrls = (exercise: TreinoCheckin["exercicios"][number]["exercicio"]) =>
+  [
+    { label: "Execução", url: exercise.executionGifUrl },
+    { label: "Aparelho", url: exercise.equipmentImageUrl },
+  ].filter((item): item is { label: string; url: string } => Boolean(item.url))
 
 const getTimelineBadge = (
   event: TimelineEventoTreino,
@@ -75,7 +106,7 @@ const getTimelineBadge = (
   }
 }
 
-export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
+export function TrainingScreen({ onNavigate, onScroll }: TrainingScreenProps) {
   const [plano, setPlano] = useState<PlanoTreino | null>(null)
   const [checkins, setCheckins] = useState<TreinoCheckin[]>([])
   const [timeline, setTimeline] = useState<TimelineEventoTreino[]>([])
@@ -99,9 +130,7 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     try {
       const aluno = await alunoApi.getMe()
       const [planoAtivo, latestCheckins, latestTimeline, latestProgress] = await Promise.all([
-        trainingApi.getPlanoAtivo(aluno.id).catch((requestError) =>
-          isNotFoundError(requestError) ? null : Promise.reject(requestError),
-        ),
+        trainingApi.getPlanoAtivo(aluno.id),
         trainingApi.listCheckins(aluno.id, 20),
         trainingApi.listTimeline(aluno.id, 20),
         trainingApi.listProgress(aluno.id),
@@ -144,9 +173,38 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     return plano?.dias.find((dia) => dia.id === selectedDayId) || null
   }, [currentCheckin, plano, selectedDayId])
 
-  const completion = useMemo(() => getCompletion(currentCheckin), [currentCheckin])
-  const completedExercises = currentCheckin?.exercicios.filter((item) => item.concluido).length || 0
+  const completion = useMemo(
+    () => getDraftCompletion(currentCheckin, drafts),
+    [currentCheckin, drafts],
+  )
+  const completedExercises =
+    currentCheckin?.exercicios.filter(
+      (item) => drafts[item.treinoDiaExercicioId]?.concluido,
+    ).length || 0
   const totalExercises = currentCheckin?.exercicios.length || selectedDay?.exercicios.length || 0
+
+  const guidedSummary = useMemo(() => {
+    if (!currentCheckin) return null
+
+    return buildGuidedSessionSummary({
+      sessionKind: "training",
+      title: currentCheckin.treinoDia.titulo,
+      itemSingularLabel: "exercício",
+      itemPluralLabel: "exercícios",
+      saveFirstLabel: "Salvar alterações",
+      continueLabel: "Continuar treino",
+      finalizeLabel: "Finalizar treino",
+      items: currentCheckin.exercicios.map((exercise) => {
+        const draft = drafts[exercise.treinoDiaExercicioId]
+        return {
+          id: exercise.treinoDiaExercicioId,
+          label: exercise.exercicio.nome,
+          isComplete: Boolean(draft?.concluido),
+          isDirty: draft ? isDraftDirty(exercise, draft) : false,
+        }
+      }),
+    })
+  }, [currentCheckin, drafts])
 
   const handleStart = async () => {
     if (!selectedDayId) {
@@ -181,6 +239,12 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
         repeticoesReal: draft.repeticoesReal.trim() || undefined,
         comentarioAluno: draft.comentarioAluno.trim() || undefined,
       })
+      if (draft.concluido) {
+        void completeOnboardingItemQuietly("COMPLETE_FIRST_EXERCISE")
+      }
+      if (draft.comentarioAluno.trim()) {
+        void completeOnboardingItemQuietly("SEND_FIRST_FEEDBACK")
+      }
       await load()
     } catch (saveError) {
       Alert.alert(
@@ -197,7 +261,10 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     setSubmittingId("finalize")
     try {
       await trainingApi.finalizeCheckin(currentCheckin.id, dayComment.trim() || undefined)
-      await load()
+      setCurrentCheckin(null)
+      setDrafts({})
+      setDayComment("")
+      void load("refresh")
     } catch (finalizeError) {
       Alert.alert(
         "Erro ao finalizar treino",
@@ -206,6 +273,30 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     } finally {
       setSubmittingId("")
     }
+  }
+
+  const handleGuidedTrainingAction = () => {
+    if (!guidedSummary) return
+
+    if (guidedSummary.primaryAction.kind === "ready_to_finalize") {
+      void handleFinalize()
+      return
+    }
+
+    if (guidedSummary.primaryAction.kind === "save_first") {
+      Alert.alert(
+        "Salve as alterações",
+        "Use os botões Salvar nos exercícios alterados antes de finalizar o treino.",
+      )
+      return
+    }
+
+    Alert.alert(
+      "Próximo exercício",
+      guidedSummary.nextPendingLabel
+        ? `Continue em: ${guidedSummary.nextPendingLabel}.`
+        : "Continue pelos exercícios pendentes.",
+    )
   }
 
   if (loading && !plano && !currentCheckin) {
@@ -246,6 +337,8 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -296,8 +389,20 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
         )}
       </AppCard>
 
+      {guidedSummary ? (
+        <GuidedSessionSummary
+          summary={guidedSummary}
+          pendingLabel="pendentes"
+          unsavedLabel="não salvos"
+          completedLabel="exercícios concluídos"
+          nextPendingFallback="Sem exercícios pendentes"
+          onPrimaryAction={handleGuidedTrainingAction}
+          primaryActionLoading={submittingId === "finalize"}
+        />
+      ) : null}
+
       <AppCard title="Escolha do dia" subtitle="O app destaca o dia que você vai executar agora">
-        {plano.dias.map((dia) => (
+        {[...plano.dias].sort((a, b) => a.ordem - b.ordem).map((dia) => (
           <AppButton
             key={dia.id}
             title={dia.titulo}
@@ -346,6 +451,22 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
                       {exercise.metodo || exercise.observacoes}
                     </Text>
                   ) : null}
+                  {exerciseMediaUrls(exercise.exercicio).length > 0 ? (
+                    <View style={styles.mediaActions}>
+                      {exerciseMediaUrls(exercise.exercicio).map((media) => (
+                        <AppButton
+                          key={media.url}
+                          title={media.label}
+                          compact
+                          variant="ghost"
+                          onPress={() => {
+                            openExternalUrl(media.url)
+                          }}
+                          style={styles.mediaButton}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
               ))}
 
@@ -364,14 +485,19 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
               {currentCheckin.exercicios.map((exercise) => {
                 const draft = drafts[exercise.treinoDiaExercicioId]
                 if (!draft) return null
+                const dirty = isDraftDirty(exercise, draft)
+                const media = exerciseMediaUrls(exercise.exercicio)
                 return (
                   <View key={exercise.id} style={styles.exerciseCard}>
                     <View style={styles.exerciseHeader}>
                       <Text style={styles.exerciseTitle}>{exercise.exercicio.nome}</Text>
-                      <AppBadge
-                        label={draft.concluido ? "Concluído" : "Pendente"}
-                        variant={draft.concluido ? "success" : "warning"}
-                      />
+                      <View style={styles.badgeStack}>
+                        <AppBadge
+                          label={draft.concluido ? "Concluído" : "Pendente"}
+                          variant={draft.concluido ? "success" : "warning"}
+                        />
+                        {dirty ? <AppBadge label="Não salvo" variant="danger" /> : null}
+                      </View>
                     </View>
 
                     <Text style={styles.exerciseMeta}>
@@ -381,6 +507,22 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
                     <Text style={styles.exerciseMeta}>
                       Grupamento: {exercise.exercicio.grupamentoMuscular}
                     </Text>
+                    {media.length > 0 ? (
+                      <View style={styles.mediaActions}>
+                        {media.map((item) => (
+                          <AppButton
+                            key={item.url}
+                            title={item.label}
+                            compact
+                            variant="ghost"
+                            onPress={() => {
+                              openExternalUrl(item.url)
+                            }}
+                            style={styles.mediaButton}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
 
                     <View style={styles.inlineActions}>
                       <AppButton
@@ -495,7 +637,9 @@ export function TrainingScreen({ onNavigate }: TrainingScreenProps) {
       <AppCard title="Carga e consistência" subtitle="Os exercícios com histórico mais recente">
         {progress.length > 0 ? (
           progress.slice(0, 4).map((serie) => {
-            const latestPoint = serie.pontos[0]
+            const latestPoint = [...serie.pontos].sort(
+              (a, b) => new Date(b.data).getTime() - new Date(a.data).getTime(),
+            )[0]
             return (
               <View key={serie.exercicioId} style={styles.progressItem}>
                 <View style={styles.exerciseHeader}>
@@ -586,12 +730,24 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     lineHeight: 18,
   },
+  badgeStack: {
+    alignItems: "flex-end",
+  },
   inlineActions: {
     flexDirection: "row",
     justifyContent: "space-between",
     marginTop: spacing.xs,
   },
   inlineButton: {
+    width: "48%",
+  },
+  mediaActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    marginTop: spacing.xs,
+  },
+  mediaButton: {
     width: "48%",
   },
   timelineItem: {

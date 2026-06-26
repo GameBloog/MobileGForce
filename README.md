@@ -2,6 +2,22 @@
 
 App mobile do aluno em Expo + React Native.
 
+## Expo Go Android
+
+O projeto usa Expo SDK 54 para compatibilidade com Expo Go `Client version
+54.0.8` e `Supported SDK 54`.
+
+1. Rode `pnpm install`
+2. Rode `pnpm validate`
+3. Rode `npx expo-doctor`
+4. Rode `pnpm start`
+5. Abra o projeto no Expo Go e confirme que o app alcanca o estado inicial sem
+   solicitar uma versao mais nova do Expo Go.
+
+Falhas de acesso a API no Android devem ser registradas separadamente da
+compatibilidade do runtime. Use `EXPO_PUBLIC_API_URL` com um host acessivel pelo
+celular quando a validacao incluir o backend local.
+
 ## Ambiente
 
 1. Configure `EXPO_PUBLIC_API_URL` para o backend que o celular consegue alcançar.
@@ -73,4 +89,4 @@ pnpm eas:submit:ios:production
 - treino
 - dieta
 - evolucao
-- fotos e arquivos
+- fotos

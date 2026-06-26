@@ -9,7 +9,9 @@ import type {
 
 export const trainingApi = {
   getPlanoAtivo: (alunoId: string) =>
-    apiRequest<PlanoTreino>(`/treinos/aluno/${alunoId}/ativo`),
+    apiRequest<PlanoTreino | null>(`/treinos/aluno/${alunoId}/ativo`, {
+      allowNotFound: true,
+    }),
   listCheckins: (alunoId: string, limit = 20) =>
     apiRequest<TreinoCheckin[]>(`/treinos/aluno/${alunoId}/checkins`, {
       query: { limit },

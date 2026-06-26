@@ -40,10 +40,6 @@ export const parseOptionalNumber = (value: string) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-export const isNotFoundError = (error: unknown) =>
-  error instanceof Error &&
-  error.message.toLowerCase().includes("não encontrado")
-
 export const getMetricLabel = (metric: MetricaEvolucao) => {
   switch (metric) {
     case "pesoKg":
@@ -106,10 +102,7 @@ export const formatDayOfWeek = (day?: number | null) => {
 
 export const cleanPayload = <T extends Record<string, unknown>>(data: T) =>
   Object.entries(data).reduce<Record<string, unknown>>((acc, [key, value]) => {
-    if (value === undefined || value === null || value === "") {
-      return acc
-    }
-    if (Array.isArray(value) && value.length === 0) {
+    if (value === undefined || value === null) {
       return acc
     }
     acc[key] = value

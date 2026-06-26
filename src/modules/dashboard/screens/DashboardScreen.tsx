@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react"
 import { Ionicons } from "@expo/vector-icons"
 import {
   Image,
-  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -21,18 +20,22 @@ import { AppMetricCard } from "../../../shared/components/AppMetricCard"
 import { StatusView } from "../../../shared/components/StatusView"
 import type {
   Aluno,
-  ArquivoAluno,
+  DietaCheckin,
   HistoricoEvolucao,
   PlanoDieta,
   PlanoTreino,
+  TimelineEventoTreino,
+  TreinoCheckin,
   YoutubeLatestContentResponse,
 } from "../../../shared/contracts/types"
 import { colors, radii, spacing } from "../../../shared/theme/tokens"
-import { formatDate, formatDayOfWeek, isNotFoundError } from "../../../shared/utils/format"
-import type { AppTab } from "../../../app/types"
+import { formatDate, formatDayOfWeek } from "../../../shared/utils/format"
+import { openExternalUrl } from "../../../shared/utils/openExternalUrl"
+import type { AppTab, ScreenScrollHandler } from "../../../app/types"
 
 interface DashboardScreenProps {
   onNavigate: (tab: AppTab) => void
+  onScroll?: ScreenScrollHandler
 }
 
 interface DashboardData {
@@ -40,13 +43,31 @@ interface DashboardData {
   treino: PlanoTreino | null
   dieta: PlanoDieta | null
   historico: HistoricoEvolucao[]
+  treinoCheckins: TreinoCheckin[]
+  dietaCheckins: DietaCheckin[]
+  treinoTimeline: TimelineEventoTreino[]
   youtube: YoutubeLatestContentResponse
-  arquivos: ArquivoAluno[]
   fotosCount: number
 }
 
 interface UpcomingMoment {
   title: string
+  helper: string
+}
+
+interface DashboardFeedback {
+  id: string
+  source: "treino" | "dieta"
+  title: string
+  text: string
+  date: string
+}
+
+interface FeedItem {
+  id: string
+  type: string
+  title: string
+  date: string
   helper: string
 }
 
@@ -155,7 +176,99 @@ const getNextMeal = (plano: PlanoDieta | null): UpcomingMoment | null => {
     : null
 }
 
-export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
+const getFeedbacks = (
+  treinoCheckins: TreinoCheckin[],
+  dietaCheckins: DietaCheckin[],
+): DashboardFeedback[] => {
+  const treinoFeedbacks = treinoCheckins
+    .filter((checkin) => checkin.comentarioProfessor?.trim())
+    .map((checkin) => ({
+      id: `treino-${checkin.id}`,
+      source: "treino" as const,
+      title: checkin.treinoDia?.titulo || "Treino",
+      text: checkin.comentarioProfessor || "",
+      date: checkin.updatedAt || checkin.dataTreino,
+    }))
+
+  const dietaFeedbacks = dietaCheckins
+    .filter((checkin) => checkin.comentarioProfessor?.trim())
+    .map((checkin) => ({
+      id: `dieta-${checkin.id}`,
+      source: "dieta" as const,
+      title: checkin.dietaDia?.titulo || "Dieta",
+      text: checkin.comentarioProfessor || "",
+      date: checkin.updatedAt || checkin.dataDieta,
+    }))
+
+  return [...treinoFeedbacks, ...dietaFeedbacks]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 4)
+}
+
+const getFeedItems = (
+  treinoTimeline: TimelineEventoTreino[],
+  dietaCheckins: DietaCheckin[],
+): FeedItem[] => {
+  const treinoItems = treinoTimeline.map((event) => ({
+    id: `treino-event-${event.id}`,
+    type: event.tipo === "COMENTARIO_PROFESSOR" ? "Professor" : "Treino",
+    title: event.descricao,
+    date: event.dataHora,
+    helper: event.treinoDiaTitulo,
+  }))
+
+  const dietaItems = dietaCheckins.flatMap((checkin) => {
+    const checkinItems: FeedItem[] = []
+    if (checkin.status === "CONCLUIDO") {
+      checkinItems.push({
+        id: `dieta-finalizada-${checkin.id}`,
+        type: "Dieta",
+        title: "Dia alimentar finalizado",
+        date: checkin.finalizadoEm || checkin.updatedAt,
+        helper: checkin.dietaDia?.titulo || "Check-in alimentar",
+      })
+    }
+    checkin.refeicoes
+      .filter((meal) => meal.concluida)
+      .forEach((meal) => {
+        checkinItems.push({
+          id: `dieta-refeicao-${meal.id}`,
+          type: "Refeição",
+          title: meal.dietaRefeicao?.nome || "Refeição concluída",
+          date: meal.updatedAt || meal.createdAt,
+          helper: checkin.dietaDia?.titulo || "Dieta",
+        })
+      })
+    if (checkin.comentarioProfessor?.trim()) {
+      checkinItems.push({
+        id: `dieta-feedback-${checkin.id}`,
+        type: "Professor",
+        title: checkin.comentarioProfessor,
+        date: checkin.updatedAt,
+        helper: checkin.dietaDia?.titulo || "Dieta",
+      })
+    }
+    return checkinItems
+  })
+
+  return [...treinoItems, ...dietaItems]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 6)
+}
+
+const isCurrentWeek = (value: string) => {
+  const date = new Date(value)
+  const now = new Date()
+  const start = new Date(now)
+  const day = start.getDay() || 7
+  start.setDate(start.getDate() - day + 1)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setDate(start.getDate() + 7)
+  return date >= start && date < end
+}
+
+export function DashboardScreen({ onNavigate, onScroll }: DashboardScreenProps) {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -170,17 +283,24 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
 
     try {
       const aluno = await alunoApi.getMe()
-      const [treino, dieta, historico, youtube, fotos, arquivos] = await Promise.all([
-        trainingApi.getPlanoAtivo(aluno.id).catch((requestError) =>
-          isNotFoundError(requestError) ? null : Promise.reject(requestError),
-        ),
-        dietApi.getPlanoAtivo(aluno.id).catch((requestError) =>
-          isNotFoundError(requestError) ? null : Promise.reject(requestError),
-        ),
+      const [
+        treino,
+        dieta,
+        historico,
+        treinoCheckins,
+        dietaCheckins,
+        treinoTimeline,
+        youtube,
+        fotos,
+      ] = await Promise.all([
+        trainingApi.getPlanoAtivo(aluno.id),
+        dietApi.getPlanoAtivo(aluno.id),
         progressApi.listHistory(aluno.id, 5),
+        trainingApi.listCheckins(aluno.id, 20),
+        dietApi.listCheckins(aluno.id, 20),
+        trainingApi.listTimeline(aluno.id, 20),
         alunoApi.getLatestYoutubeVideo(),
         mediaApi.listPhotos(aluno.id),
-        mediaApi.listFiles(aluno.id),
       ])
 
       setData({
@@ -188,8 +308,10 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
         treino,
         dieta,
         historico,
+        treinoCheckins,
+        dietaCheckins,
+        treinoTimeline,
         youtube,
-        arquivos,
         fotosCount: fotos.length,
       })
       setError("")
@@ -209,6 +331,27 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
 
   const nextWorkout = useMemo(() => getNextWorkout(data?.treino || null), [data?.treino])
   const nextMeal = useMemo(() => getNextMeal(data?.dieta || null), [data?.dieta])
+  const feedbacks = useMemo(
+    () => getFeedbacks(data?.treinoCheckins ?? [], data?.dietaCheckins ?? []),
+    [data?.dietaCheckins, data?.treinoCheckins],
+  )
+  const feedItems = useMemo(
+    () => getFeedItems(data?.treinoTimeline ?? [], data?.dietaCheckins ?? []),
+    [data?.dietaCheckins, data?.treinoTimeline],
+  )
+  const weeklyWorkoutCount =
+    data?.treinoCheckins.filter((checkin) => isCurrentWeek(checkin.dataTreino)).length ?? 0
+  const weeklyMealDone =
+    data?.dietaCheckins
+      .flatMap((checkin) => checkin.refeicoes)
+      .filter((meal) => isCurrentWeek(meal.updatedAt || meal.createdAt) && meal.concluida)
+      .length ?? 0
+  const weeklyMealTotal =
+    data?.dietaCheckins
+      .filter((checkin) => isCurrentWeek(checkin.dataDieta))
+      .reduce((total, checkin) => total + checkin.refeicoes.length, 0) ?? 0
+  const weeklyMealPercent =
+    weeklyMealTotal > 0 ? Math.round((weeklyMealDone / weeklyMealTotal) * 100) : 0
 
   if (loading && !data) {
     return (
@@ -241,6 +384,8 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -307,12 +452,69 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
             style={styles.halfMetric}
           />
           <AppMetricCard
-            label="Arquivos"
-            value={String(data.arquivos.length)}
-            helper="Materiais recebidos"
+            label="Treinos na semana"
+            value={String(weeklyWorkoutCount)}
+            helper="Check-ins registrados"
+            style={styles.halfMetric}
+          />
+          <AppMetricCard
+            label="Aderência alimentar"
+            value={weeklyMealTotal ? `${weeklyMealPercent}%` : "-"}
+            helper={
+              weeklyMealTotal
+                ? `${weeklyMealDone}/${weeklyMealTotal} refeições`
+                : "Sem check-ins na semana"
+            }
             style={styles.halfMetric}
           />
         </View>
+      </AppCard>
+
+      <AppCard title="Feedbacks recentes" subtitle="Comentários do professor em treino e dieta">
+        {feedbacks.length > 0 ? (
+          feedbacks.map((feedback) => (
+            <View key={feedback.id} style={styles.feedRow}>
+              <View style={styles.feedHeader}>
+                <AppBadge
+                  label={feedback.source === "treino" ? "Treino" : "Dieta"}
+                  variant="accent"
+                />
+                <Text style={styles.feedDate}>{formatDate(feedback.date)}</Text>
+              </View>
+              <Text style={styles.feedTitle}>{feedback.title}</Text>
+              <Text style={styles.feedText}>{feedback.text}</Text>
+              <AppButton
+                title={feedback.source === "treino" ? "Abrir treino" : "Abrir dieta"}
+                compact
+                variant="ghost"
+                onPress={() => onNavigate(feedback.source === "treino" ? "treino" : "dieta")}
+              />
+            </View>
+          ))
+        ) : (
+          <Text style={styles.emptyText}>
+            Nenhum feedback recente do professor. Quando houver comentário em treino ou dieta, ele aparecerá aqui.
+          </Text>
+        )}
+      </AppCard>
+
+      <AppCard title="Feed recente" subtitle="Últimos eventos do seu acompanhamento">
+        {feedItems.length > 0 ? (
+          feedItems.map((item) => (
+            <View key={item.id} style={styles.feedRow}>
+              <View style={styles.feedHeader}>
+                <AppBadge label={item.type} variant="neutral" />
+                <Text style={styles.feedDate}>{formatDate(item.date)}</Text>
+              </View>
+              <Text style={styles.feedTitle}>{item.title}</Text>
+              <Text style={styles.feedText}>{item.helper}</Text>
+            </View>
+          ))
+        ) : (
+          <Text style={styles.emptyText}>
+            Seu feed ainda está vazio. Faça check-ins de treino e dieta para construir o histórico.
+          </Text>
+        )}
       </AppCard>
 
       <AppCard title="Acesso rápido" subtitle="As áreas mais usadas do seu acompanhamento">
@@ -352,12 +554,12 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
           </View>
           <View style={styles.actionCell}>
             <AppButton
-              title="Fotos e arquivos"
-              description="Enviar shape e abrir materiais"
+              title="Fotos"
+              description="Enviar registros de shape"
               variant="secondary"
               align="left"
               icon={<Ionicons name="images-outline" size={18} color={colors.textSoft} />}
-              onPress={() => onNavigate("arquivos")}
+              onPress={() => onNavigate("fotos")}
               style={styles.actionButton}
             />
           </View>
@@ -418,7 +620,7 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
               description="Abrir no YouTube"
               icon={<Ionicons name="play-circle-outline" size={18} color={colors.background} />}
               onPress={() => {
-                void Linking.openURL(data.youtube.video!.watchUrl)
+                openExternalUrl(data.youtube.video!.watchUrl)
               }}
             />
           </>
@@ -476,6 +678,35 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
+  },
+  feedRow: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    paddingBottom: spacing.md,
+    marginBottom: spacing.md,
+  },
+  feedHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: spacing.xs,
+  },
+  feedDate: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  feedTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "900",
+    lineHeight: 20,
+  },
+  feedText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
   },
   contextLabel: {
     color: colors.textMuted,
